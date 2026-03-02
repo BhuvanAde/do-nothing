@@ -1,0 +1,33 @@
+{
+  "manifest_version": 3,
+  "name": "Do-nothing",
+  "version": "1.0.0",
+  "description": "Do everything with AI on Chrome using the DOM",
+  "permissions": ["storage", "activeTab", "scripting"],
+  "host_permissions": ["<all_urls>"],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Do-nothing"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["skills/*"],
+      "matches": ["<all_urls>"]
+    }
+  ]
+}
