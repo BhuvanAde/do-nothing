@@ -1,0 +1,29 @@
+{
+    "name": "do-nothing",
+    "version": "1.0.0",
+    "description": "AI-powered Chrome extension that does everything with Gemini",
+    "scripts": {
+        "build": "webpack --mode production",
+        "dev": "webpack --mode development --watch",
+        "clean": "rm -rf dist"
+    },
+    "devDependencies": {
+        "@types/chrome": "^0.0.268",
+        "@types/react": "^18.2.48",
+        "@types/react-dom": "^18.2.18",
+        "copy-webpack-plugin": "^12.0.2",
+        "css-loader": "^6.9.1",
+        "html-webpack-plugin": "^5.6.0",
+        "style-loader": "^3.3.4",
+        "ts-loader": "^9.5.1",
+        "typescript": "^5.3.3",
+        "webpack": "^5.90.0",
+        "webpack-cli": "^5.1.4"
+    },
+    "dependencies": {
+        "@google/generative-ai": "^0.21.0",
+        "react": "^18.2.0",
+        "react-dom": "^18.2.0",
+        "react-markdown": "^9.0.1"
+    }
+}

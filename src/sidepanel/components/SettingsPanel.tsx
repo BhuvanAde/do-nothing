@@ -1,0 +1,183 @@
+import React, { useEffect, useState } from 'react';
+
+interface Settings {
+    apiKey: string;
+    model: string;
+    actionDelay: number;
+    autoConsolidate: boolean;
+}
+
+interface SettingsPanelProps {
+    onApiKeyChange: (hasKey: boolean) => void;
+}
+
+const MODELS = [
+    { id: 'gemini-2.0-flash', name: 'Gemini 2.0 Flash', desc: 'Fast & capable' },
+    { id: 'gemini-2.0-flash-lite', name: 'Gemini 2.0 Flash Lite', desc: 'Fastest, lightweight' },
+    { id: 'gemini-1.5-pro', name: 'Gemini 1.5 Pro', desc: 'Most capable' },
+    { id: 'gemini-1.5-flash', name: 'Gemini 1.5 Flash', desc: 'Fast & balanced' },
+];
+
+export function SettingsPanel({ onApiKeyChange }: SettingsPanelProps) {
+    const [settings, setSettings] = useState<Settings>({
+        apiKey: '',
+        model: 'gemini-2.0-flash',
+        actionDelay: 800,
+        autoConsolidate: true,
+    });
+    const [saved, setSaved] = useState(false);
+    const [showApiKey, setShowApiKey] = useState(false);
+
+    useEffect(() => {
+        loadSettings();
+    }, []);
+
+    async function loadSettings() {
+        try {
+            const response = await chrome.runtime.sendMessage({ type: 'GET_SETTINGS' });
+            if (response) {
+                setSettings(response);
+            }
+        } catch (err) {
+            console.error('Failed to load settings:', err);
+        }
+    }
+
+    async function handleSave() {
+        try {
+            await chrome.runtime.sendMessage({
+                type: 'SAVE_SETTINGS',
+                settings,
+            });
+            setSaved(true);
+            setTimeout(() => setSaved(false), 2000);
+            onApiKeyChange(!!settings.apiKey);
+        } catch (err) {
+            console.error('Failed to save settings:', err);
+        }
+    }
+
+    function updateSetting<K extends keyof Settings>(key: K, value: Settings[K]) {
+        setSettings(prev => ({ ...prev, [key]: value }));
+    }
+
+    return (
+        <div className="settings-panel">
+            {/* API Key */}
+            <div className="settings-group">
+                <div className="settings-group-title">🔑 API Configuration</div>
+                <div className="settings-field">
+                    <label className="settings-label">Gemini API Key</label>
+                    <div style={{ display: 'flex', gap: '6px' }}>
+                        <input
+                            type={showApiKey ? 'text' : 'password'}
+                            className="settings-input"
+                            value={settings.apiKey}
+                            onChange={e => updateSetting('apiKey', e.target.value)}
+                            placeholder="Enter your Gemini API key..."
+                        />
+                        <button
+                            className="btn btn-sm"
+                            onClick={() => setShowApiKey(!showApiKey)}
+                            style={{ flexShrink: 0 }}
+                        >
+                            {showApiKey ? '🙈' : '👁️'}
+                        </button>
+                    </div>
+                    <span style={{ fontSize: '10px', color: 'var(--text-muted)', marginTop: '4px', display: 'block' }}>
+                        Get your key from{' '}
+                        <a
+                            href="https://aistudio.google.com/app/apikey"
+                            target="_blank"
+                            rel="noopener"
+                            style={{ color: 'var(--accent)' }}
+                        >
+                            Google AI Studio
+                        </a>
+                    </span>
+                </div>
+            </div>
+
+            {/* Model Selection */}
+            <div className="settings-group">
+                <div className="settings-group-title">🤖 Model</div>
+                <div className="settings-field">
+                    <label className="settings-label">Gemini Model</label>
+                    <select
+                        className="settings-select"
+                        value={settings.model}
+                        onChange={e => updateSetting('model', e.target.value)}
+                    >
+                        {MODELS.map(m => (
+                            <option key={m.id} value={m.id}>
+                                {m.name} — {m.desc}
+                            </option>
+                        ))}
+                    </select>
+                </div>
+            </div>
+
+            {/* Automation */}
+            <div className="settings-group">
+                <div className="settings-group-title">⚡ Automation</div>
+                <div className="settings-field">
+                    <label className="settings-label">Action Delay (ms)</label>
+                    <input
+                        type="number"
+                        className="settings-input"
+                        value={settings.actionDelay}
+                        onChange={e => updateSetting('actionDelay', parseInt(e.target.value) || 0)}
+                        min={0}
+                        max={5000}
+                        step={100}
+                    />
+                    <span style={{ fontSize: '10px', color: 'var(--text-muted)', marginTop: '4px', display: 'block' }}>
+                        Delay between DOM actions for human-like behavior. 0 = no delay.
+                    </span>
+                </div>
+                <div className="settings-field">
+                    <div
+                        className="settings-toggle"
+                        onClick={() => updateSetting('autoConsolidate', !settings.autoConsolidate)}
+                    >
+                        <div>
+                            <label className="settings-label" style={{ marginBottom: 0, cursor: 'pointer' }}>
+                                Auto Memory Consolidation
+                            </label>
+                            <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>
+                                Automatically summarize long conversations into memory
+                            </span>
+                        </div>
+                        <div className={`toggle-switch ${settings.autoConsolidate ? 'active' : ''}`}>
+                            <div className="toggle-knob" />
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            {/* About */}
+            <div className="settings-group">
+                <div className="settings-group-title">ℹ️ About</div>
+                <div style={{ fontSize: '12px', color: 'var(--text-secondary)', lineHeight: '1.6' }}>
+                    <p><strong style={{ color: 'var(--text-primary)' }}>Do Nothing</strong> v1.0.0</p>
+                    <p style={{ marginTop: '4px' }}>
+                        AI-powered Chrome extension that can do anything on the web.
+                        Uses Google Gemini to understand pages and automate tasks through DOM interaction.
+                    </p>
+                    <p style={{ marginTop: '8px', fontSize: '10px', color: 'var(--text-muted)' }}>
+                        12 built-in skills · Memory system · DOM automation
+                    </p>
+                </div>
+            </div>
+
+            {/* Save Button */}
+            <button
+                className={`btn btn-primary ${saved ? '' : ''}`}
+                onClick={handleSave}
+                style={{ width: '100%', padding: '10px', fontSize: '13px' }}
+            >
+                {saved ? '✓ Saved!' : 'Save Settings'}
+            </button>
+        </div>
+    );
+}
