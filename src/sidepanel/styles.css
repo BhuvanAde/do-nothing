@@ -302,6 +302,30 @@ button {
     color: white;
 }
 
+.skill-active-tag {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 8px;
+    border-radius: var(--radius-sm);
+    color: var(--success);
+    background: rgba(16, 185, 129, 0.1);
+    border: 1px solid rgba(16, 185, 129, 0.2);
+    font-size: 13px;
+    font-weight: 500;
+    pointer-events: none;
+}
+
+.auto-skill-tag {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-muted);
+    font-size: 13px;
+    font-weight: 500;
+    pointer-events: none;
+}
+
 /* Quick Actions below input */
 .quick-proposals {
     display: flex;
@@ -364,8 +388,23 @@ button {
     border-color: transparent;
 }
 
+.message-content {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+}
+
+.message.user .message-content {
+    align-items: flex-end;
+}
+
+.message.assistant .message-content {
+    align-items: flex-start;
+}
+
 .message.user {
     flex-direction: row-reverse;
+    gap: 8px;
 }
 
 .message.assistant {
@@ -1213,75 +1252,255 @@ button {
 /* -------------------------
    Processing Pipeline (Perplexity Style)
 --------------------------- */
-.pplx-pipeline-container {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    position: relative;
-    padding-left: 8px;
+.activity-log-shell {
     margin-bottom: 24px;
-    font-size: 14px;
-    color: var(--text-secondary);
+    padding-inline: 0;
 }
 
-.pplx-pipeline-line {
-    position: absolute;
-    top: 10px;
-    bottom: 10px;
-    left: 17px;
-    width: 2px;
-    background-color: var(--border);
-    z-index: 1;
+.activity-log-panel,
+.activity-log-collapsed {
+    width: auto;
+    margin-inline: 12px;
+    border: 1px solid var(--border);
+    background: linear-gradient(150deg, rgba(255, 255, 255, 0.035), rgba(44, 98, 191, 0.06) 72%, rgba(255, 255, 255, 0.015));
+    border-radius: var(--radius-lg);
+    box-shadow: 0 10px 26px -16px rgba(0, 0, 0, 0.6);
 }
 
-.pplx-step-wrapper {
+.activity-log-panel {
+    padding: 12px 14px;
+}
+
+.activity-log-header,
+.activity-log-collapsed {
     display: flex;
     align-items: center;
-    gap: 12px;
-    position: relative;
-    z-index: 2;
-    cursor: pointer;
-    transition: color 0.2s;
+    justify-content: space-between;
+    gap: 8px;
 }
 
-.pplx-step-wrapper:hover {
+.activity-log-header {
+    margin-bottom: 8px;
+}
+
+.activity-log-header-main,
+.activity-log-collapsed-main {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.activity-log-title {
+    font-size: 13px;
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
+.activity-log-meta {
+    font-size: 11px;
+    color: var(--text-muted);
+    white-space: nowrap;
+}
+
+.activity-log-toggle {
+    width: 24px;
+    height: 24px;
+    border-radius: var(--radius-full);
+    border: 1px solid var(--border);
+    color: var(--text-secondary);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.activity-log-toggle:hover {
+    background: var(--bg-hover);
     color: var(--text-primary);
 }
 
-.pplx-step-icon-box {
-    width: 20px;
-    height: 20px;
+.activity-log-status-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+}
+
+.activity-log-status-dot.running {
+    background: var(--accent);
+    box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.18);
+}
+
+.activity-log-status-dot.done {
+    background: var(--success);
+    box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.18);
+}
+
+.activity-log-status-dot.error {
+    background: var(--error);
+    box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.18);
+}
+
+.activity-log-viewport-shell {
+    position: relative;
+}
+
+.activity-log-focus-glow {
+    position: absolute;
+    left: 8px;
+    right: 8px;
+    top: 50%;
+    transform: translateY(-50%);
+    height: 52px;
+    border-radius: 999px;
+    background: radial-gradient(ellipse at center,
+            rgba(255, 255, 255, 0.08) 0%,
+            rgba(59, 130, 246, 0.055) 40%,
+            rgba(59, 130, 246, 0.02) 58%,
+            rgba(59, 130, 246, 0) 82%);
+    filter: blur(14px);
+    pointer-events: none;
+    z-index: 1;
+}
+
+.activity-log-viewport {
+    max-height: 156px;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(156, 163, 175, 0.45) transparent;
+    padding: 4px 6px;
+    position: relative;
+    z-index: 2;
+}
+
+.activity-log-track {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 2px 2px;
+}
+
+.activity-step-row {
+    min-height: 46px;
+    border-radius: 10px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px;
+    border: 1px solid transparent;
+    transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.activity-step-row.focused {
+    border-color: var(--border-hover);
+    background: rgba(255, 255, 255, 0.03);
+}
+
+.activity-step-row.running.focused {
+    box-shadow: 0 6px 16px -10px rgba(37, 99, 235, 0.45);
+}
+
+.activity-step-row.error.focused {
+    box-shadow: 0 6px 16px -10px rgba(239, 68, 68, 0.45);
+}
+
+.activity-step-icon {
+    width: 22px;
+    height: 22px;
     border-radius: 50%;
     display: flex;
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
-    position: relative;
+    border: 1px solid var(--border);
+    color: var(--text-secondary);
+    background: var(--bg-primary);
 }
 
-.pplx-step-icon-bg {
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    width: 24px;
-    height: 24px;
-    transform: translate(-50%, -50%);
-    background-color: var(--bg-primary);
-    border-radius: 50%;
-    z-index: -1;
+.activity-step-icon.running {
+    border-color: rgba(37, 99, 235, 0.4);
+    color: var(--accent);
 }
 
-.pplx-step-text {
+.activity-step-icon.done {
+    border-color: rgba(16, 185, 129, 0.4);
+    color: var(--success);
+}
+
+.activity-step-icon.error {
+    border-color: rgba(239, 68, 68, 0.4);
+    color: var(--error);
+}
+
+.activity-step-text {
     min-width: 0;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    font-size: 13px;
+    font-size: 12px;
+}
+
+.activity-step-name {
+    color: var(--text-primary);
+    font-weight: 500;
+}
+
+.activity-step-detail {
     color: var(--text-secondary);
 }
 
-.pplx-step-wrapper:hover .pplx-step-text {
+.activity-log-fade {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 40px;
+    pointer-events: none;
+    z-index: 3;
+}
+
+.activity-log-fade.top {
+    top: 0;
+    background: linear-gradient(to bottom,
+            rgba(25, 26, 26, 0.66) 0%,
+            rgba(25, 26, 26, 0.32) 46%,
+            rgba(25, 26, 26, 0.08) 78%,
+            rgba(25, 26, 26, 0) 100%);
+    backdrop-filter: blur(4px) saturate(108%);
+    -webkit-backdrop-filter: blur(4px) saturate(108%);
+}
+
+.activity-log-fade.bottom {
+    bottom: 0;
+    background: linear-gradient(to top,
+            rgba(25, 26, 26, 0.66) 0%,
+            rgba(25, 26, 26, 0.32) 46%,
+            rgba(25, 26, 26, 0.08) 78%,
+            rgba(25, 26, 26, 0) 100%);
+    backdrop-filter: blur(4px) saturate(108%);
+    -webkit-backdrop-filter: blur(4px) saturate(108%);
+}
+
+.activity-log-collapsed {
+    width: 100%;
+    padding: 10px 14px;
     color: var(--text-primary);
+    transition: background 0.2s ease, border-color 0.2s ease;
+}
+
+.activity-log-collapsed:hover {
+    background: rgba(255, 255, 255, 0.04);
+    border-color: var(--border-hover);
+}
+
+@media (max-width: 768px) {
+    .activity-log-shell {
+        padding-inline: 0;
+    }
+
+    .activity-log-panel,
+    .activity-log-collapsed {
+        margin-inline: 8px;
+    }
 }
 
 /* -------------------------

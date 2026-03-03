@@ -1,6 +1,7 @@
 import React, { useRef, useEffect, useState } from 'react';
 import type { PipelineStep } from '../App';
-import { FileText, BarChart, Link, Mail, Check, X, Circle, Loader2, User, Bot } from 'lucide-react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { FileText, BarChart, Link, Mail, Check, X, Loader2, User, Bot, ChevronUp, ChevronDown } from 'lucide-react';
 import { OrbLoader } from './OrbLoader';
 
 interface ChatMessage {
@@ -29,6 +30,296 @@ const QUICK_ACTIONS = [
     { icon: <Link size={16} />, label: 'Find links', text: 'Find all links' },
     { icon: <Mail size={16} />, label: 'Find emails', text: 'Find emails' },
 ];
+
+type ActivityStepStatus = 'running' | 'done' | 'error';
+
+interface ActivityStep {
+    key: string;
+    name: string;
+    detail?: string;
+    status: ActivityStepStatus;
+}
+
+const STEP_LABELS: Record<string, string> = {
+    page: 'Page',
+    context: 'Context',
+    init: 'Init',
+    llm: 'LLM',
+    action: 'Action',
+    complete: 'Complete',
+    error: 'Error',
+};
+
+function formatStepName(step: string): string {
+    if (STEP_LABELS[step]) return STEP_LABELS[step];
+    return step
+        .split(/[_\s-]+/)
+        .filter(Boolean)
+        .map(part => part.charAt(0).toUpperCase() + part.slice(1))
+        .join(' ');
+}
+
+function mapPipelineStepStatus(status: PipelineStep['status']): ActivityStepStatus {
+    if (status === 'start') return 'running';
+    if (status === 'error') return 'error';
+    return 'done';
+}
+
+interface ActivityPipelineProps {
+    pipelineSteps: PipelineStep[];
+    isProcessing: boolean;
+}
+
+function ActivityPipeline({ pipelineSteps, isProcessing }: ActivityPipelineProps) {
+    const [historySteps, setHistorySteps] = useState<PipelineStep[]>([]);
+    const [isExpanded, setIsExpanded] = useState(true);
+    const prevIsProcessingRef = useRef(isProcessing);
+    const viewportRef = useRef<HTMLDivElement>(null);
+    const previousStatusesRef = useRef<Record<string, ActivityStepStatus>>({});
+    const [centerLockKey, setCenterLockKey] = useState<string | null>(null);
+
+    useEffect(() => {
+        if (isProcessing && pipelineSteps.length === 0) {
+            setHistorySteps([]);
+            setIsExpanded(true);
+            return;
+        }
+        if (pipelineSteps.length > 0) {
+            setHistorySteps(pipelineSteps);
+        }
+    }, [pipelineSteps, isProcessing]);
+
+    const visibleSteps = pipelineSteps.length > 0 ? pipelineSteps : historySteps;
+    const activitySteps = React.useMemo<ActivityStep[]>(() => {
+        const mapped = visibleSteps.map((ps, index) => ({
+            key: ps.step,
+            name: formatStepName(ps.step),
+            detail: ps.detail,
+            status: mapPipelineStepStatus(ps.status),
+        }));
+
+        if (isProcessing && !mapped.some(step => step.status === 'running')) {
+            mapped.push({
+                key: 'running-automation',
+                name: 'Automation',
+                detail: 'Running automation...',
+                status: 'running',
+            });
+        }
+
+        return mapped;
+    }, [visibleSteps, isProcessing]);
+
+    const hasError = activitySteps.some(step => step.status === 'error');
+    const completedCount = activitySteps.filter(step => step.status === 'done').length;
+
+    useEffect(() => {
+        const previousStatuses = previousStatusesRef.current;
+        let completedTransitionKey: string | null = null;
+
+        for (const step of activitySteps) {
+            if (previousStatuses[step.key] === 'running' && step.status === 'done') {
+                completedTransitionKey = step.key;
+                break;
+            }
+        }
+
+        previousStatusesRef.current = Object.fromEntries(activitySteps.map(step => [step.key, step.status]));
+
+        if (completedTransitionKey) {
+            setCenterLockKey(completedTransitionKey);
+            const timer = window.setTimeout(() => setCenterLockKey(null), 280);
+            return () => window.clearTimeout(timer);
+        }
+    }, [activitySteps]);
+
+    const runningStep = activitySteps.find(step => step.status === 'running');
+    const centerKey = centerLockKey && activitySteps.some(step => step.key === centerLockKey)
+        ? centerLockKey
+        : runningStep?.key ?? activitySteps[activitySteps.length - 1]?.key;
+    const centeredIndex = Math.max(
+        activitySteps.findIndex(step => step.key === centerKey),
+        0
+    );
+
+    useEffect(() => {
+        const wasProcessing = prevIsProcessingRef.current;
+        prevIsProcessingRef.current = isProcessing;
+
+        if (!wasProcessing && isProcessing) {
+            setIsExpanded(true);
+            return;
+        }
+
+        if (wasProcessing && !isProcessing && activitySteps.length > 0) {
+            const timer = window.setTimeout(() => setIsExpanded(false), 850);
+            return () => window.clearTimeout(timer);
+        }
+    }, [isProcessing, activitySteps.length]);
+
+    useEffect(() => {
+        if (!isExpanded) return;
+        const viewport = viewportRef.current;
+        if (!viewport || activitySteps.length === 0) return;
+
+        const target = viewport.querySelector<HTMLElement>(`[data-step-index="${centeredIndex}"]`);
+        if (!target) return;
+
+        const top = target.offsetTop - viewport.clientHeight / 2 + target.clientHeight / 2;
+        viewport.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+    }, [centeredIndex, activitySteps.length, isExpanded]);
+
+    if (activitySteps.length === 0) return null;
+
+    const stateText = isProcessing ? 'Running' : hasError ? 'Needs attention' : 'Completed';
+
+    return (
+        <motion.section layout className="activity-log-shell">
+            <AnimatePresence mode="wait" initial={false}>
+                {(isProcessing || isExpanded) ? (
+                    <motion.div
+                        key="expanded"
+                        layout
+                        initial={{ opacity: 0, y: 18, scale: 0.98 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: -10, scale: 0.98 }}
+                        transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+                        className="activity-log-panel"
+                    >
+                        <div className="activity-log-header">
+                            <div className="activity-log-header-main">
+                                <motion.span
+                                    className={`activity-log-status-dot ${hasError ? 'error' : isProcessing ? 'running' : 'done'}`}
+                                    animate={isProcessing ? { scale: [1, 1.12, 1], opacity: [0.78, 1, 0.78] } : { scale: 1, opacity: 1 }}
+                                    transition={isProcessing ? { duration: 1.6, repeat: Infinity, ease: 'easeInOut' } : { duration: 0.2 }}
+                                />
+                                <span className="activity-log-title">Automation steps</span>
+                                <span className="activity-log-meta">{activitySteps.length} steps</span>
+                                <span className="activity-log-meta">{stateText}</span>
+                            </div>
+                            {!isProcessing && (
+                                <button type="button" className="activity-log-toggle" onClick={() => setIsExpanded(false)}>
+                                    <ChevronUp size={14} />
+                                </button>
+                            )}
+                        </div>
+
+                        <div className="activity-log-viewport-shell">
+                            <motion.div
+                                className="activity-log-focus-glow"
+                                animate={{ opacity: [0.18, 0.35, 0.18], scale: [0.98, 1.02, 0.98] }}
+                                transition={{ duration: 2.2, repeat: Infinity, ease: 'easeInOut' }}
+                            />
+                            <motion.div
+                                className="activity-log-fade top"
+                                animate={{ opacity: [0.9, 0.75, 0.9] }}
+                                transition={{ duration: 2.4, repeat: Infinity, ease: 'easeInOut' }}
+                            />
+                            <div ref={viewportRef} className="activity-log-viewport">
+                                <div className="activity-log-track">
+                                    <AnimatePresence initial={false}>
+                                        {activitySteps.map((step, index) => {
+                                            const isFocused = index === centeredIndex;
+                                            return (
+                                                <motion.div
+                                                    layout
+                                                    key={step.key}
+                                                    data-step-index={index}
+                                                    initial={{ opacity: 0, y: 16 }}
+                                                    animate={{
+                                                        y: 0,
+                                                        opacity: isFocused ? 1 : 0.7,
+                                                        scale: isFocused ? 1.02 : 0.99,
+                                                        filter: isFocused ? 'blur(0px)' : 'blur(0.4px)',
+                                                    }}
+                                                    exit={{ opacity: 0, y: -12 }}
+                                                    transition={{ type: 'spring', stiffness: 360, damping: 30, mass: 0.55 }}
+                                                    className={`activity-step-row ${step.status} ${isFocused ? 'focused' : ''}`}
+                                                >
+                                                    <div className={`activity-step-icon ${step.status}`}>
+                                                        <AnimatePresence mode="wait" initial={false}>
+                                                            {step.status === 'running' ? (
+                                                                <motion.span
+                                                                    key="running"
+                                                                    initial={{ opacity: 0, scale: 0.82 }}
+                                                                    animate={{ opacity: 1, scale: 1, rotate: 360 }}
+                                                                    exit={{ opacity: 0, scale: 0.82 }}
+                                                                    transition={{
+                                                                        rotate: { repeat: Infinity, duration: 1.2, ease: 'linear' },
+                                                                        opacity: { duration: 0.18 },
+                                                                        scale: { duration: 0.18 },
+                                                                    }}
+                                                                >
+                                                                    <Loader2 size={13} />
+                                                                </motion.span>
+                                                            ) : step.status === 'error' ? (
+                                                                <motion.span
+                                                                    key="error"
+                                                                    initial={{ opacity: 0, scale: 0.7, y: 3 }}
+                                                                    animate={{ opacity: 1, scale: 1, y: 0 }}
+                                                                    exit={{ opacity: 0, scale: 0.7, y: -3 }}
+                                                                    transition={{ duration: 0.2, ease: 'easeOut' }}
+                                                                >
+                                                                    <X size={13} />
+                                                                </motion.span>
+                                                            ) : (
+                                                                <motion.span
+                                                                    key="done"
+                                                                    initial={{ opacity: 0, scale: 0.72, y: 3 }}
+                                                                    animate={{ opacity: 1, scale: 1, y: 0 }}
+                                                                    exit={{ opacity: 0, scale: 0.72, y: -3 }}
+                                                                    transition={{ type: 'spring', stiffness: 420, damping: 22, mass: 0.6 }}
+                                                                >
+                                                                    <Check size={13} />
+                                                                </motion.span>
+                                                            )}
+                                                        </AnimatePresence>
+                                                    </div>
+                                                    <div className="activity-step-text">
+                                                        <span className="activity-step-name">{step.name}</span>
+                                                        {step.detail && <span className="activity-step-detail"> - {step.detail}</span>}
+                                                    </div>
+                                                </motion.div>
+                                            );
+                                        })}
+                                    </AnimatePresence>
+                                </div>
+                            </div>
+                            <motion.div
+                                className="activity-log-fade bottom"
+                                animate={{ opacity: [0.9, 0.75, 0.9] }}
+                                transition={{ duration: 2.4, repeat: Infinity, ease: 'easeInOut' }}
+                            />
+                        </div>
+                    </motion.div>
+                ) : (
+                    <motion.button
+                        key="collapsed"
+                        type="button"
+                        onClick={() => setIsExpanded(true)}
+                        initial={{ opacity: 0, y: 12, scale: 0.98 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: -6, scale: 0.98 }}
+                        transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                        className="activity-log-collapsed"
+                    >
+                        <div className="activity-log-collapsed-main">
+                            <motion.span
+                                className={`activity-log-status-dot ${hasError ? 'error' : 'done'}`}
+                                initial={{ scale: 0.9, opacity: 0 }}
+                                animate={{ scale: 1, opacity: 1 }}
+                                transition={{ duration: 0.22 }}
+                            />
+                            <span className="activity-log-title">Activity log</span>
+                            <span className="activity-log-meta">{completedCount}/{activitySteps.length} done</span>
+                        </div>
+                        <ChevronDown size={14} />
+                    </motion.button>
+                )}
+            </AnimatePresence>
+        </motion.section>
+    );
+}
 
 export function ChatPanel({ messages, onSendMessage, isProcessing, onCancel, hasApiKey, pipelineSteps, onRetry, activeSkillLabel }: ChatPanelProps) {
     const [input, setInput] = useState('');
@@ -65,43 +356,7 @@ export function ChatPanel({ messages, onSendMessage, isProcessing, onCancel, has
     }
 
     function renderPipeline() {
-        if (pipelineSteps.length === 0) return null;
-
-        return (
-            <div className="pplx-pipeline-container">
-                <div className="pplx-pipeline-line"></div>
-                {pipelineSteps.map((ps, i) => {
-                    const isRunning = ps.status === 'start';
-                    const isError = ps.status === 'error';
-                    return (
-                        <div key={`${ps.step}_${i}`} className="pplx-step-wrapper">
-                            <div className="pplx-step-icon-box" style={{ color: isRunning ? 'var(--accent)' : isError ? 'var(--error)' : 'var(--text-secondary)' }}>
-                                <div className="pplx-step-icon-bg"></div>
-                                {isRunning ? (
-                                    <Loader2 size={14} className="tree-icon" />
-                                ) : isError ? (
-                                    <X size={14} />
-                                ) : (
-                                    <Check size={14} />
-                                )}
-                            </div>
-                            <div className="pplx-step-text">
-                                {ps.step} {ps.detail && <span style={{ opacity: 0.6 }}>- {ps.detail}</span>}
-                            </div>
-                        </div>
-                    );
-                })}
-                {isProcessing && (
-                    <div className="pplx-step-wrapper">
-                        <div className="pplx-step-icon-box" style={{ color: 'var(--accent)' }}>
-                            <div className="pplx-step-icon-bg"></div>
-                            <Loader2 size={14} className="tree-icon" />
-                        </div>
-                        <div className="pplx-step-text">Running automation...</div>
-                    </div>
-                )}
-            </div>
-        );
+        return <ActivityPipeline pipelineSteps={pipelineSteps} isProcessing={isProcessing} />;
     }
 
     function renderToolCalls(toolCalls: ChatMessage['toolCalls']) {
@@ -160,7 +415,7 @@ export function ChatPanel({ messages, onSendMessage, isProcessing, onCancel, has
                             </div>
                         ))}
 
-                        {isProcessing && renderPipeline()}
+                        {renderPipeline()}
                         <div ref={messagesEndRef} />
                     </div>
                 </div>
@@ -186,14 +441,17 @@ export function ChatPanel({ messages, onSendMessage, isProcessing, onCancel, has
                         />
                         <div className="search-actions">
                             <div className="search-left-actions">
-                                <button type="button" className="search-action-btn">
-                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
-                                    Focus
-                                </button>
-                                <button type="button" className="search-action-btn">
-                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path></svg>
-                                    Attach
-                                </button>
+                                {activeSkillLabel ? (
+                                    <div className="skill-active-tag">
+                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                                        {activeSkillLabel}
+                                    </div>
+                                ) : (
+                                    <div className="auto-skill-tag">
+                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M12 16v-4"></path><path d="M12 8h.01"></path></svg>
+                                        Auto skill select
+                                    </div>
+                                )}
                             </div>
 
                             {isProcessing ? (
