@@ -3,6 +3,7 @@ import { ChatPanel } from './components/ChatPanel';
 import { SkillsPanel } from './components/SkillsPanel';
 import { MemoryPanel } from './components/MemoryPanel';
 import { SettingsPanel } from './components/SettingsPanel';
+import { MessageSquare, Zap, Brain, Settings } from 'lucide-react';
 
 type Tab = 'chat' | 'skills' | 'memory' | 'settings';
 
@@ -277,41 +278,35 @@ export function App() {
         }
     }, [session, handleSendMessage]);
 
-    const tabs: Array<{ id: Tab; icon: string; label: string }> = [
-        { id: 'chat', icon: '💬', label: 'Chat' },
-        { id: 'skills', icon: '⚡', label: 'Skills' },
-        { id: 'memory', icon: '🧠', label: 'Memory' },
-        { id: 'settings', icon: '⚙️', label: 'Settings' },
+    const tabs: Array<{ id: Tab; icon: React.ReactNode; label: string }> = [
+        { id: 'chat', icon: <MessageSquare size={16} />, label: 'Chat' },
+        { id: 'skills', icon: <Zap size={16} />, label: 'Skills' },
+        { id: 'memory', icon: <Brain size={16} />, label: 'Memory' },
+        { id: 'settings', icon: <Settings size={16} />, label: 'Settings' },
     ];
 
     return (
-        <div className="app">
-            <header className="header">
-                <div className="header-logo">
-                    <span className="logo-icon">🚀</span>
-                    <h1>Do Nothing</h1>
+        <div className="app-container">
+            {/* Top Bar for tabs */}
+            <header className="top-nav">
+                <div className="tab-nav">
+                    {tabs.map(tab => (
+                        <button
+                            key={tab.id}
+                            className={`tab-btn ${activeTab === tab.id ? 'active' : ''}`}
+                            onClick={() => setActiveTab(tab.id)}
+                        >
+                            <span className="tab-icon">{tab.icon}</span>
+                            {activeTab === tab.id && <span className="tab-label">{tab.label}</span>}
+                        </button>
+                    ))}
                 </div>
-                <div className="header-actions">
-                    <button className="header-btn" onClick={handleNewSession} title="New Chat">
-                        ✨
-                    </button>
-                </div>
+                <button className="new-chat-btn" onClick={handleNewSession} title="New Chat">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+                </button>
             </header>
 
-            <nav className="tab-nav">
-                {tabs.map(tab => (
-                    <button
-                        key={tab.id}
-                        className={`tab-btn ${activeTab === tab.id ? 'active' : ''}`}
-                        onClick={() => setActiveTab(tab.id)}
-                    >
-                        <span className="tab-icon">{tab.icon}</span>
-                        {tab.label}
-                    </button>
-                ))}
-            </nav>
-
-            <div className="panel-container">
+            <main className="main-content">
                 {activeTab === 'chat' && (
                     <ChatPanel
                         messages={session?.messages || []}
@@ -325,27 +320,24 @@ export function App() {
                     />
                 )}
                 {activeTab === 'skills' && (
-                    <SkillsPanel
-                        currentUrl={currentUrl}
-                        onSelectSkill={handleSkillSelect}
-                    />
+                    <div className="scroll-panel">
+                        <SkillsPanel
+                            currentUrl={currentUrl}
+                            onSelectSkill={handleSkillSelect}
+                        />
+                    </div>
                 )}
-                {activeTab === 'memory' && <MemoryPanel />}
+                {activeTab === 'memory' && (
+                    <div className="scroll-panel">
+                        <MemoryPanel />
+                    </div>
+                )}
                 {activeTab === 'settings' && (
-                    <SettingsPanel onApiKeyChange={(hasKey) => setHasApiKey(hasKey)} />
+                    <div className="scroll-panel">
+                        <SettingsPanel onApiKeyChange={(hasKey) => setHasApiKey(hasKey)} />
+                    </div>
                 )}
-            </div>
-
-            <div className="status-bar">
-                <span className={`status-dot ${!hasApiKey ? 'no-key' : ''}`} />
-                <span>
-                    {!hasApiKey
-                        ? 'API key required — go to Settings'
-                        : isProcessing
-                            ? 'Processing...'
-                            : 'Ready'}
-                </span>
-            </div>
+            </main>
         </div>
     );
 }

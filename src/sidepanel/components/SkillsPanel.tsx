@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Globe, ClipboardList, BarChart, Bot, Zap, Link } from 'lucide-react';
 
 interface SkillInfo {
     id: string;
@@ -14,11 +15,11 @@ interface SkillsPanelProps {
     onSelectSkill: (skillId: string, prompt: string) => void;
 }
 
-const CATEGORY_LABELS: Record<string, { label: string; icon: string }> = {
-    social: { label: 'Social Media', icon: '🌐' },
-    productivity: { label: 'Productivity', icon: '📋' },
-    data: { label: 'Data & Analysis', icon: '📊' },
-    automation: { label: 'Automation', icon: '🤖' },
+const CATEGORY_LABELS: Record<string, { label: string; icon: React.ReactNode }> = {
+    social: { label: 'Social Media', icon: <Globe size={18} /> },
+    productivity: { label: 'Productivity', icon: <ClipboardList size={18} /> },
+    data: { label: 'Data & Analysis', icon: <BarChart size={18} /> },
+    automation: { label: 'Automation', icon: <Bot size={18} /> },
 };
 
 export function SkillsPanel({ currentUrl, onSelectSkill }: SkillsPanelProps) {
@@ -62,7 +63,7 @@ export function SkillsPanel({ currentUrl, onSelectSkill }: SkillsPanelProps) {
     return (
         <div className="skills-panel">
             <div className="skills-header">
-                <h3>⚡ Skills</h3>
+                <h3 style={{ display: 'flex', alignItems: 'center', gap: '8px' }}><Zap size={20} /> Skills</h3>
                 <p>
                     {relevantIds.length > 0
                         ? `${relevantIds.length} skill${relevantIds.length > 1 ? 's' : ''} match this page`
@@ -72,7 +73,7 @@ export function SkillsPanel({ currentUrl, onSelectSkill }: SkillsPanelProps) {
 
             {groupedSkills.map(group => (
                 <div key={group.category} className="skills-category">
-                    <div className="skills-category-title">
+                    <div className="skills-category-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                         {group.icon} {group.label}
                     </div>
                     <div className="skills-grid">
@@ -117,7 +118,7 @@ export function SkillsPanel({ currentUrl, onSelectSkill }: SkillsPanelProps) {
 
             {skills.length === 0 && (
                 <div className="empty-state">
-                    <span className="empty-state-icon">🔌</span>
+                    <span className="empty-state-icon"><Link size={32} /></span>
                     <span className="empty-state-text">Loading skills...</span>
                 </div>
             )}

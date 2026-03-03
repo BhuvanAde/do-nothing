@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Key, Eye, EyeOff, Bot, Zap, Info, Check } from 'lucide-react';
 
 interface Settings {
     apiKey: string;
@@ -67,7 +68,7 @@ export function SettingsPanel({ onApiKeyChange }: SettingsPanelProps) {
         <div className="settings-panel">
             {/* API Key */}
             <div className="settings-group">
-                <div className="settings-group-title">🔑 API Configuration</div>
+                <div className="settings-group-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}><Key size={18} /> API Configuration</div>
                 <div className="settings-field">
                     <label className="settings-label">Gemini API Key</label>
                     <div style={{ display: 'flex', gap: '6px' }}>
@@ -81,9 +82,9 @@ export function SettingsPanel({ onApiKeyChange }: SettingsPanelProps) {
                         <button
                             className="btn btn-sm"
                             onClick={() => setShowApiKey(!showApiKey)}
-                            style={{ flexShrink: 0 }}
+                            style={{ flexShrink: 0, padding: '6px' }}
                         >
-                            {showApiKey ? '🙈' : '👁️'}
+                            {showApiKey ? <EyeOff size={16} /> : <Eye size={16} />}
                         </button>
                     </div>
                     <span style={{ fontSize: '10px', color: 'var(--text-muted)', marginTop: '4px', display: 'block' }}>
@@ -102,7 +103,7 @@ export function SettingsPanel({ onApiKeyChange }: SettingsPanelProps) {
 
             {/* Model Selection */}
             <div className="settings-group">
-                <div className="settings-group-title">🤖 Model</div>
+                <div className="settings-group-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}><Bot size={18} /> Model</div>
                 <div className="settings-field">
                     <label className="settings-label">Gemini Model</label>
                     <select
@@ -121,7 +122,7 @@ export function SettingsPanel({ onApiKeyChange }: SettingsPanelProps) {
 
             {/* Automation */}
             <div className="settings-group">
-                <div className="settings-group-title">⚡ Automation</div>
+                <div className="settings-group-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}><Zap size={18} /> Automation</div>
                 <div className="settings-field">
                     <label className="settings-label">Action Delay (ms)</label>
                     <input
@@ -159,7 +160,7 @@ export function SettingsPanel({ onApiKeyChange }: SettingsPanelProps) {
 
             {/* About */}
             <div className="settings-group">
-                <div className="settings-group-title">ℹ️ About</div>
+                <div className="settings-group-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}><Info size={18} /> About</div>
                 <div style={{ fontSize: '12px', color: 'var(--text-secondary)', lineHeight: '1.6' }}>
                     <p><strong style={{ color: 'var(--text-primary)' }}>Do Nothing</strong> v1.0.0</p>
                     <p style={{ marginTop: '4px' }}>
@@ -176,9 +177,9 @@ export function SettingsPanel({ onApiKeyChange }: SettingsPanelProps) {
             <button
                 className="btn btn-primary"
                 onClick={handleSave}
-                style={{ width: '100%', padding: '10px', fontSize: '13px' }}
+                style={{ width: '100%', padding: '10px', fontSize: '13px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}
             >
-                {saved ? '✓ Saved!' : 'Save Settings'}
+                {saved ? <><Check size={16} /> Saved!</> : 'Save Settings'}
             </button>
         </div>
     );

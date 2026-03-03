@@ -1,5 +1,6 @@
 import React, { useRef, useEffect, useState } from 'react';
 import type { PipelineStep } from '../App';
+import { FileText, BarChart, Link, Mail, Check, X, Circle, Loader2, User, Bot } from 'lucide-react';
 
 interface ChatMessage {
     id: string;
@@ -22,21 +23,11 @@ interface ChatPanelProps {
 }
 
 const QUICK_ACTIONS = [
-    '📄 Summarize this page',
-    '📊 Extract all data',
-    '🔗 Find all links',
-    '✉️ Find emails',
+    { icon: <FileText size={16} />, label: 'Summarize page', text: 'Summarize this page' },
+    { icon: <BarChart size={16} />, label: 'Extract data', text: 'Extract all data' },
+    { icon: <Link size={16} />, label: 'Find links', text: 'Find all links' },
+    { icon: <Mail size={16} />, label: 'Find emails', text: 'Find emails' },
 ];
-
-const STEP_LABELS: Record<string, { icon: string; label: string }> = {
-    page: { icon: '🌐', label: 'Page Context' },
-    context: { icon: '🧠', label: 'Building Context' },
-    init: { icon: '🔌', label: 'API Connection' },
-    llm: { icon: '🤖', label: 'Gemini AI' },
-    action: { icon: '⚡', label: 'DOM Action' },
-    complete: { icon: '✅', label: 'Complete' },
-    error: { icon: '❌', label: 'Error' },
-};
 
 export function ChatPanel({ messages, onSendMessage, isProcessing, onCancel, hasApiKey, pipelineSteps, onRetry, activeSkillLabel }: ChatPanelProps) {
     const [input, setInput] = useState('');
@@ -50,7 +41,7 @@ export function ChatPanel({ messages, onSendMessage, isProcessing, onCancel, has
     useEffect(() => {
         if (textareaRef.current) {
             textareaRef.current.style.height = 'auto';
-            textareaRef.current.style.height = Math.min(textareaRef.current.scrollHeight, 120) + 'px';
+            textareaRef.current.style.height = Math.min(textareaRef.current.scrollHeight, 200) + 'px';
         }
     }, [input]);
 
@@ -68,17 +59,32 @@ export function ChatPanel({ messages, onSendMessage, isProcessing, onCancel, has
         }
     }
 
-    function handleQuickAction(action: string) {
-        const text = action.replace(/^[^\s]+\s/, '');
+    function handleQuickAction(text: string) {
         onSendMessage(text);
     }
 
-    function formatTime(timestamp: string) {
-        try {
-            return new Date(timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        } catch {
-            return '';
-        }
+    function renderPipeline() {
+        if (pipelineSteps.length === 0) return null;
+
+        return (
+            <div className="pipeline-status">
+                <div className="pipeline-header">
+                    <span>Processing</span>
+                    <Loader2 size={16} className="pipeline-spinner-icon" />
+                </div>
+                <div className="pipeline-steps">
+                    {pipelineSteps.map((ps, i) => (
+                        <div key={`${ps.step}_${i}`} className="pipeline-step">
+                            <span className="pipeline-step-icon">
+                                {ps.status === 'start' ? <Circle strokeWidth={3} size={10} /> : ps.status === 'done' ? <Check strokeWidth={3} size={10} /> : <X strokeWidth={3} size={10} />}
+                            </span>
+                            <span className="pipeline-step-label">{ps.step}</span>
+                            {ps.detail && <span className="pipeline-step-detail">— {ps.detail}</span>}
+                        </div>
+                    ))}
+                </div>
+            </div>
+        );
     }
 
     function renderToolCalls(toolCalls: ChatMessage['toolCalls']) {
@@ -89,9 +95,8 @@ export function ChatPanel({ messages, onSendMessage, isProcessing, onCancel, has
                     const label = tc.name.replace('dom_', '').replace('_', ' ');
                     return (
                         <div key={i} className={`tool-chip ${tc.status === 'running' ? 'running' : ''}`}>
-                            <span className="tool-dot" />
+                            {tc.status === 'running' && <span className="tool-dot" />}
                             <span>{label}</span>
-                            {tc.result && <span className="tool-result"> — {tc.result.slice(0, 50)}</span>}
                         </div>
                     );
                 })}
@@ -99,148 +104,113 @@ export function ChatPanel({ messages, onSendMessage, isProcessing, onCancel, has
         );
     }
 
-    function renderPipeline() {
-        if (pipelineSteps.length === 0) return null;
+    const isInitialEmpty = messages.length === 0;
 
-        return (
-            <div className="pipeline-tracker">
-                <div className="pipeline-header">
-                    <span className="pipeline-title">⚙️ Pipeline</span>
-                    <span className="pipeline-spinner" />
-                </div>
-                <div className="pipeline-steps">
-                    {pipelineSteps.map((ps, i) => {
-                        const meta = STEP_LABELS[ps.step] || { icon: '🔄', label: ps.step };
-                        return (
-                            <div key={`${ps.step}_${i}`} className={`pipeline-step pipeline-step-${ps.status}`}>
-                                <span className="pipeline-step-icon">
-                                    {ps.status === 'start' ? '⏳' : ps.status === 'done' ? '✅' : '❌'}
-                                </span>
-                                <span className="pipeline-step-label">{meta.label}</span>
-                                {ps.detail && <span className="pipeline-step-detail">{ps.detail}</span>}
+    return (
+        <div className={`chat-layout ${!isInitialEmpty ? 'has-messages' : ''}`}>
+
+            {/* If messages exist, render chat history above the input */}
+            {!isInitialEmpty && (
+                <div className="chat-messages-scroll">
+                    <div className="chat-messages-container">
+                        {activeSkillLabel && (
+                            <div className="active-skill-label">
+                                Skill active: {activeSkillLabel}
                             </div>
-                        );
-                    })}
-                </div>
-            </div>
-        );
-    }
+                        )}
 
-    // Welcome screen when no messages
-    if (messages.length === 0) {
-        return (
-            <div className="chat-panel">
-                <div className="welcome">
-                    <span className="welcome-icon">🚀</span>
-                    <h2>Do Nothing. Do Everything.</h2>
-                    <p>
-                        Tell me what you want to do on this page. I can click, type, scroll, extract data,
-                        and automate any task across the web.
-                    </p>
-                    {hasApiKey ? (
-                        <div className="quick-actions">
-                            {QUICK_ACTIONS.map((action, i) => (
-                                <button key={i} className="quick-action" onClick={() => handleQuickAction(action)}>
-                                    {action}
-                                </button>
-                            ))}
-                        </div>
-                    ) : (
-                        <p style={{ color: 'var(--warning)', fontSize: '12px' }}>
-                            ⚠️ Set your Gemini API key in Settings to get started
-                        </p>
-                    )}
-                </div>
+                        {messages.map(msg => (
+                            <div key={msg.id} className={`message ${msg.role}`}>
+                                <div className="message-avatar">
+                                    {msg.role === 'user' ? <User size={20} /> : <Bot size={20} />}
+                                </div>
+                                <div className="message-content">
+                                    <div className={`message-bubble ${msg.status === 'error' ? 'error' : ''}`}>
+                                        {msg.status === 'streaming' && !msg.content && (
+                                            <span style={{ opacity: 0.5 }}>Thinking...</span>
+                                        )}
+                                        {msg.content && (
+                                            <div dangerouslySetInnerHTML={{ __html: formatMarkdown(msg.content) }} />
+                                        )}
+                                        {msg.status === 'error' && (
+                                            <button className="retry-btn" onClick={onRetry} disabled={isProcessing}>
+                                                Retry
+                                            </button>
+                                        )}
+                                    </div>
+                                    {renderToolCalls(msg.toolCalls)}
+                                </div>
+                            </div>
+                        ))}
 
-                <div className="chat-input-area">
-                    <form onSubmit={handleSubmit} className="chat-input-wrapper">
+                        {isProcessing && renderPipeline()}
+                        <div ref={messagesEndRef} />
+                    </div>
+                </div>
+            )}
+
+            {/* Input Container (Centered initially, stuck to bottom when chat is active) */}
+            <div className="chat-center-container">
+                {isInitialEmpty && (
+                    <div className="logo-big">
+                        <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="logo-icon-big">
+                            <circle cx="12" cy="12" r="10"></circle>
+                            <circle cx="12" cy="12" r="4"></circle>
+                            <line x1="21.17" y1="8" x2="12" y2="8"></line>
+                            <line x1="3.95" y1="6.06" x2="8.54" y2="14"></line>
+                            <line x1="10.88" y1="21.94" x2="15.46" y2="14"></line>
+                        </svg>
+                        <h1 className="logo-text-big">Do Nothing</h1>
+                    </div>
+                )}
+
+                <div className="search-box-wrapper">
+                    <form onSubmit={handleSubmit}>
                         <textarea
                             ref={textareaRef}
-                            className="chat-input"
+                            className="search-input"
                             value={input}
                             onChange={e => setInput(e.target.value)}
                             onKeyDown={handleKeyDown}
-                            placeholder={hasApiKey ? "What do you want to do on this page?" : "Set API key in Settings first..."}
+                            placeholder={hasApiKey ? "Ask me anything..." : "Set an API key in Settings..."}
                             disabled={!hasApiKey}
                             rows={1}
                         />
-                        <button type="submit" className="send-btn" disabled={!input.trim() || isProcessing || !hasApiKey}>
-                            ➤
-                        </button>
+                        <div className="search-actions">
+                            <div className="search-left-actions">
+                                <button type="button" className="search-action-btn">
+                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+                                    Focus
+                                </button>
+                                <button type="button" className="search-action-btn">
+                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path></svg>
+                                    Attach
+                                </button>
+                            </div>
+
+                            {isProcessing ? (
+                                <button type="button" className="send-action-btn cancel-action-btn" onClick={onCancel}>
+                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect></svg>
+                                </button>
+                            ) : (
+                                <button type="submit" className="send-action-btn" disabled={!input.trim() || !hasApiKey}>
+                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>
+                                </button>
+                            )}
+                        </div>
                     </form>
                 </div>
-            </div>
-        );
-    }
 
-    return (
-        <div className="chat-panel">
-            <div className="messages-area">
-                {activeSkillLabel && (
-                    <div className="active-skill-chip">
-                        Skill: {activeSkillLabel}
+                {isInitialEmpty && hasApiKey && (
+                    <div className="quick-proposals">
+                        {QUICK_ACTIONS.map((action, i) => (
+                            <button key={i} className="proposal-btn" onClick={() => handleQuickAction(action.text)}>
+                                <span>{action.icon}</span>
+                                <span>{action.label}</span>
+                            </button>
+                        ))}
                     </div>
                 )}
-                {messages.map(msg => (
-                    <div key={msg.id} className={`message ${msg.role}`}>
-                        <div className="message-avatar">
-                            {msg.role === 'user' ? '👤' : '🚀'}
-                        </div>
-                        <div className="message-content">
-                            <div className={`message-bubble ${msg.status === 'error' ? 'error' : ''}`}>
-                                {msg.status === 'streaming' && !msg.content && (
-                                    <div className="streaming-indicator">
-                                        <span className="streaming-dot" />
-                                        <span className="streaming-dot" />
-                                        <span className="streaming-dot" />
-                                    </div>
-                                )}
-                                {msg.content && (
-                                    <div dangerouslySetInnerHTML={{ __html: formatMarkdown(msg.content) }} />
-                                )}
-                                {msg.status === 'error' && (
-                                    <button className="retry-btn" onClick={onRetry} disabled={isProcessing}>
-                                        🔄 Retry
-                                    </button>
-                                )}
-                            </div>
-                            {renderToolCalls(msg.toolCalls)}
-                            <span className="message-meta">
-                                {formatTime(msg.timestamp)}
-                                {msg.status === 'streaming' && msg.content && ' · Streaming...'}
-                            </span>
-                        </div>
-                    </div>
-                ))}
-
-                {/* Real-time pipeline tracker */}
-                {isProcessing && renderPipeline()}
-
-                <div ref={messagesEndRef} />
-            </div>
-
-            <div className="chat-input-area">
-                <form onSubmit={handleSubmit} className="chat-input-wrapper">
-                    <textarea
-                        ref={textareaRef}
-                        className="chat-input"
-                        value={input}
-                        onChange={e => setInput(e.target.value)}
-                        onKeyDown={handleKeyDown}
-                        placeholder={isProcessing ? "Working on it..." : "What do you want to do?"}
-                        disabled={isProcessing}
-                        rows={1}
-                    />
-                    {isProcessing ? (
-                        <button type="button" className="send-btn cancel-btn" onClick={onCancel} title="Cancel">
-                            ■
-                        </button>
-                    ) : (
-                        <button type="submit" className="send-btn" disabled={!input.trim() || !hasApiKey}>
-                            ➤
-                        </button>
-                    )}
-                </form>
             </div>
         </div>
     );

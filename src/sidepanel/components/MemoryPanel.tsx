@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { BarChart, Brain, FileText, History, Clock } from 'lucide-react';
 
 interface HistoryEntry {
     timestamp: string;
@@ -78,7 +79,7 @@ export function MemoryPanel() {
             {stats && (
                 <div className="memory-section">
                     <div className="memory-section-header">
-                        <span className="memory-section-title">📊 Memory Stats</span>
+                        <span className="memory-section-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}><BarChart size={18} /> Memory Stats</span>
                     </div>
                     <div className="memory-stats">
                         <div className="memory-stat">
@@ -106,7 +107,7 @@ export function MemoryPanel() {
             {/* Long-term Memory */}
             <div className="memory-section">
                 <div className="memory-section-header">
-                    <span className="memory-section-title">🧠 Long-term Memory</span>
+                    <span className="memory-section-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}><Brain size={18} /> Long-term Memory</span>
                     <div style={{ display: 'flex', gap: '6px' }}>
                         {isEditing ? (
                             <>
@@ -144,7 +145,7 @@ export function MemoryPanel() {
                             </pre>
                         ) : (
                             <div className="empty-state">
-                                <span className="empty-state-icon">📝</span>
+                                <span className="empty-state-icon"><FileText size={32} /></span>
                                 <span className="empty-state-text">
                                     No memories yet. I'll learn about you as we chat,
                                     or you can add facts manually.
@@ -158,7 +159,7 @@ export function MemoryPanel() {
             {/* History */}
             <div className="memory-section">
                 <div className="memory-section-header">
-                    <span className="memory-section-title">📜 Conversation History</span>
+                    <span className="memory-section-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}><History size={18} /> Conversation History</span>
                 </div>
                 {history.length > 0 && (
                     <input
@@ -182,7 +183,7 @@ export function MemoryPanel() {
                         ))
                     ) : (
                         <div className="empty-state">
-                            <span className="empty-state-icon">🕐</span>
+                            <span className="empty-state-icon"><Clock size={32} /></span>
                             <span className="empty-state-text">
                                 {searchQuery ? 'No matching history' : 'No history yet. Conversation summaries will appear here.'}
                             </span>
