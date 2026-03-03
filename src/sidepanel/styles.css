@@ -1077,17 +1077,19 @@ button {
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
     padding: 12px;
-    background-color: var(--bg-primary);
-    transition: border-color 0.2s;
+    background-color: var(--bg-surface);
+    transition: border-color 0.2s, background-color 0.2s;
     cursor: pointer;
 }
 
 .connector-card:hover {
-    border-color: var(--text-muted);
+    border-color: var(--border-hover);
+    background-color: var(--bg-hover);
 }
 
 .connector-card.active {
-    border-color: var(--accent);
+    border-color: var(--border-hover);
+    background: linear-gradient(135deg, var(--bg-hover) 0%, var(--bg-surface) 100%);
 }
 
 .connector-card-row {
@@ -1102,8 +1104,8 @@ button {
     height: 40px;
     flex-shrink: 0;
     border-radius: var(--radius-md);
-    border: 1px solid var(--border);
-    background-color: var(--bg-secondary);
+    border: 1px solid transparent;
+    background-color: transparent;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -1152,19 +1154,20 @@ button {
     height: 32px;
     padding: 0 12px;
     border-radius: var(--radius-md);
-    border: 1px solid var(--border);
+    border: 1px solid transparent;
     background: transparent;
-    color: var(--text-primary);
+    color: var(--text-secondary);
     font-size: 14px;
     cursor: pointer;
-    transition: background 0.2s;
+    transition: background 0.2s, color 0.2s;
     display: inline-flex;
     align-items: center;
     justify-content: center;
 }
 
 .connector-btn:hover {
-    background: var(--bg-hover);
+    background: var(--bg-input);
+    color: var(--text-primary);
 }
 
 .connector-prompts {
