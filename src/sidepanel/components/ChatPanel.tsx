@@ -66,34 +66,39 @@ export function ChatPanel({ messages, onSendMessage, isProcessing, onCancel, has
     function renderPipeline() {
         if (pipelineSteps.length === 0) return null;
 
-        const isAllDone = !isProcessing;
-
         return (
-            <div className="pipeline-container">
-                <div className="tree-node">
-                    {pipelineSteps.length > 0 && <div className="tree-line-vertical" style={{ bottom: '20px' }}></div>}
-                    <div className="tree-node-content">
-                        <div className={`tree-icon-wrapper ${isAllDone ? 'active' : 'running active'}`}>
-                            {isAllDone ? <Check size={14} /> : <Loader2 size={14} className="tree-icon" />}
-                        </div>
-                        <div className="tree-label">{isAllDone ? 'Completed' : 'Running tasks'}</div>
-                    </div>
-
-                    <div className="tree-children">
-                        {pipelineSteps.map((ps, i) => (
-                            <div key={`${ps.step}_${i}`} className="tree-child-node">
-                                <div className="tree-line-branch"></div>
-                                <div className="tree-node-content">
-                                    <div className={`tree-icon-wrapper ${ps.status === 'start' ? 'active running' : ''}`} style={{ width: 20, height: 20 }}>
-                                        {ps.status === 'start' ? <Loader2 size={12} className="tree-icon" /> : ps.status === 'done' ? <Check size={12} /> : <X size={12} />}
-                                    </div>
-                                    <div className="tree-label">{ps.step}</div>
-                                    {ps.detail && <div className="tree-detail">{ps.detail}</div>}
-                                </div>
+            <div className="pplx-pipeline-container">
+                <div className="pplx-pipeline-line"></div>
+                {pipelineSteps.map((ps, i) => {
+                    const isRunning = ps.status === 'start';
+                    const isError = ps.status === 'error';
+                    return (
+                        <div key={`${ps.step}_${i}`} className="pplx-step-wrapper">
+                            <div className="pplx-step-icon-box" style={{ color: isRunning ? 'var(--accent)' : isError ? 'var(--error)' : 'var(--text-secondary)' }}>
+                                <div className="pplx-step-icon-bg"></div>
+                                {isRunning ? (
+                                    <Loader2 size={14} className="tree-icon" />
+                                ) : isError ? (
+                                    <X size={14} />
+                                ) : (
+                                    <Check size={14} />
+                                )}
                             </div>
-                        ))}
+                            <div className="pplx-step-text">
+                                {ps.step} {ps.detail && <span style={{ opacity: 0.6 }}>- {ps.detail}</span>}
+                            </div>
+                        </div>
+                    );
+                })}
+                {isProcessing && (
+                    <div className="pplx-step-wrapper">
+                        <div className="pplx-step-icon-box" style={{ color: 'var(--accent)' }}>
+                            <div className="pplx-step-icon-bg"></div>
+                            <Loader2 size={14} className="tree-icon" />
+                        </div>
+                        <div className="pplx-step-text">Running automation...</div>
                     </div>
-                </div>
+                )}
             </div>
         );
     }

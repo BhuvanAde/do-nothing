@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Globe, ClipboardList, BarChart, Bot, Zap, Link } from 'lucide-react';
+import React, { useEffect, useState, useMemo } from 'react';
+import { Globe, ClipboardList, BarChart, Bot, Zap, Link, Search, ChevronDown, MessageSquare, UserPlus, MessageCircle, Palette, Twitter, FileText, Database, FileEdit, ArrowDown, Briefcase, Mail, ShoppingCart } from 'lucide-react';
 
 interface SkillInfo {
     id: string;
@@ -20,6 +20,22 @@ const CATEGORY_LABELS: Record<string, { label: string; icon: React.ReactNode }> 
     productivity: { label: 'Productivity', icon: <ClipboardList size={18} /> },
     data: { label: 'Data & Analysis', icon: <BarChart size={18} /> },
     automation: { label: 'Automation', icon: <Bot size={18} /> },
+};
+
+const ICON_MAP: Record<string, React.ReactNode> = {
+    'Link': <Link size={20} />,
+    'MessageSquare': <MessageSquare size={20} />,
+    'UserPlus': <UserPlus size={20} />,
+    'MessageCircle': <MessageCircle size={20} />,
+    'Palette': <Palette size={20} />,
+    'Twitter': <Twitter size={20} />,
+    'FileText': <FileText size={20} />,
+    'Database': <Database size={20} />,
+    'FileEdit': <FileEdit size={20} />,
+    'ArrowDown': <ArrowDown size={20} />,
+    'Briefcase': <Briefcase size={20} />,
+    'Mail': <Mail size={20} />,
+    'ShoppingCart': <ShoppingCart size={20} />,
 };
 
 export function SkillsPanel({ currentUrl, onSelectSkill }: SkillsPanelProps) {
@@ -46,98 +62,137 @@ export function SkillsPanel({ currentUrl, onSelectSkill }: SkillsPanelProps) {
         }
     }
 
-    // Group skills by category, relevant first
+    const [searchQuery, setSearchQuery] = useState('');
+    const [activeFilter, setActiveFilter] = useState<string>('All');
+
+    // Filter skills based on search and category filters
+    const displayedSkills = useMemo(() => {
+        let filtered = skills;
+
+        if (searchQuery.trim()) {
+            const query = searchQuery.toLowerCase();
+            filtered = filtered.filter(s =>
+                s.name.toLowerCase().includes(query) ||
+                s.description.toLowerCase().includes(query)
+            );
+        }
+
+        if (activeFilter === 'Relevant') {
+            filtered = filtered.filter(s => relevantIds.includes(s.id));
+        } else if (activeFilter !== 'All') {
+            filtered = filtered.filter(s => s.category === activeFilter);
+        }
+
+        return filtered;
+    }, [skills, searchQuery, activeFilter, relevantIds]);
+
     const categories = Object.keys(CATEGORY_LABELS);
-    const groupedSkills = categories.map(cat => ({
-        category: cat,
-        ...CATEGORY_LABELS[cat],
-        skills: skills
-            .filter(s => s.category === cat)
-            .sort((a, b) => {
-                const aRel = relevantIds.includes(a.id) ? 0 : 1;
-                const bRel = relevantIds.includes(b.id) ? 0 : 1;
-                return aRel - bRel;
-            }),
-    })).filter(g => g.skills.length > 0);
 
     return (
-        <div className="dashboard-sections w-full max-w-3xl mx-auto">
-            <div className="dashboard-section">
-                <div className="dashboard-section-header" id="skills-library">
-                    <div className="dashboard-section-header-leading-items">
-                        <div className="dashboard-section-header-label"><Zap size={16} /> Skills Library</div>
-                        <div className="dashboard-section-header-description">
-                            {relevantIds.length > 0
-                                ? `${relevantIds.length} skill${relevantIds.length > 1 ? 's' : ''} match this page`
-                                : "Browse all available automation skills."}
-                        </div>
+        <div className="connectors-layout">
+            <div className="connectors-header">
+                <div className="connectors-search-wrapper">
+                    <input
+                        type="search"
+                        className="connectors-search-input"
+                        placeholder="Search all skills"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                    />
+                    <div className="connectors-search-icon">
+                        <Search size={16} />
                     </div>
                 </div>
+            </div>
 
-                <div className="dashboard-section-list">
-                    {groupedSkills.map((group, groupIndex) => (
-                        <div key={group.category} className="dashboard-subSection" style={{ marginTop: groupIndex > 0 ? '32px' : '0' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '14px', fontWeight: '600', color: 'var(--text-secondary)', marginBottom: '12px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                                {group.icon} {group.label}
-                            </div>
-                            <div className="dashboard-subSection-list">
-                                {group.skills.map(skill => {
-                                    const isRelevant = relevantIds.includes(skill.id);
-                                    const isExpanded = expandedSkill === skill.id;
+            {/* Filters */}
+            <div className="connectors-filters">
+                <button
+                    className={`connectors-filter-btn ${activeFilter === 'All' ? 'active' : 'outline'}`}
+                    onClick={() => setActiveFilter('All')}
+                >
+                    All
+                </button>
+                <button
+                    className={`connectors-filter-btn ${activeFilter === 'Relevant' ? 'active' : 'outline'}`}
+                    onClick={() => setActiveFilter('Relevant')}
+                >
+                    Relevant
+                </button>
+                {categories.map(cat => (
+                    <button
+                        key={cat}
+                        className={`connectors-filter-btn ${activeFilter === cat ? 'active' : 'outline'}`}
+                        onClick={() => setActiveFilter(cat)}
+                    >
+                        {CATEGORY_LABELS[cat].label}
+                    </button>
+                ))}
+            </div>
 
-                                    return (
-                                        <div key={skill.id} className="dashboard-cell align-top" style={{ cursor: 'pointer' }} onClick={() => setExpandedSkill(isExpanded ? null : skill.id)}>
-                                            <div className="dashboard-cell-divider"></div>
-                                            <div className="dashboard-cell-leading-items">
-                                                <div className="dashboard-cell-content">
-                                                    <div className="dashboard-cell-label" style={{ color: isRelevant ? 'var(--accent)' : 'var(--text-primary)' }}>
-                                                        {skill.icon} {skill.name}
-                                                    </div>
-                                                    <div className="dashboard-cell-description">{skill.description}</div>
-                                                    {isExpanded && (
-                                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '12px', paddingLeft: '24px', borderLeft: '2px solid var(--border)' }}>
-                                                            {skill.examplePrompts.map((prompt, i) => (
-                                                                <button
-                                                                    key={i}
-                                                                    className="dashboard-outline-button"
-                                                                    style={{ justifyContent: 'flex-start', textAlign: 'left', height: 'auto', whiteSpace: 'normal', color: 'var(--text-secondary)' }}
-                                                                    onClick={(e) => {
-                                                                        e.stopPropagation();
-                                                                        onSelectSkill(skill.id, prompt);
-                                                                    }}
-                                                                >
-                                                                    "{prompt}"
-                                                                </button>
-                                                            ))}
-                                                        </div>
-                                                    )}
-                                                </div>
-                                            </div>
-                                            <div className="dashboard-cell-trailing-items">
-                                                {isRelevant && <span style={{ fontSize: '11px', fontWeight: 'bold', textTransform: 'uppercase', color: 'var(--accent)', backgroundColor: 'var(--accent-glow)', padding: '2px 6px', borderRadius: '4px' }}>Relevant</span>}
-                                            </div>
-                                        </div>
-                                    );
-                                })}
-                            </div>
-                        </div>
-                    ))}
+            {/* Grid */}
+            <div className="connectors-grid">
+                {displayedSkills.map(skill => {
+                    const isRelevant = relevantIds.includes(skill.id);
+                    const isExpanded = expandedSkill === skill.id;
 
-                    {skills.length === 0 && (
-                        <div className="dashboard-subSection">
-                            <div className="dashboard-subSection-list">
-                                <div className="dashboard-cell align-top">
-                                    <div className="dashboard-cell-divider"></div>
-                                    <div className="dashboard-cell-leading-items">
-                                        <div className="dashboard-cell-content">
-                                            <div className="dashboard-cell-label"><Link size={16} /> Loading skills...</div>
-                                        </div>
+                    return (
+                        <div
+                            key={skill.id}
+                            className={`connector-card ${isRelevant ? 'active' : ''}`}
+                            onClick={() => setExpandedSkill(isExpanded ? null : skill.id)}
+                        >
+                            <div className="connector-card-row">
+                                <div className="connector-icon-box">
+                                    {ICON_MAP[skill.icon] || <Zap size={20} />}
+                                </div>
+                                <div className="connector-content">
+                                    <div className="connector-title-wrapper">
+                                        <div className="connector-title">{skill.name}</div>
                                     </div>
+                                    <div className="connector-desc">{skill.description}</div>
+                                </div>
+                                <div className="connector-action">
+                                    <button
+                                        type="button"
+                                        className="connector-btn"
+                                        style={{ padding: '0 8px' }}
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            setExpandedSkill(isExpanded ? null : skill.id);
+                                        }}
+                                        aria-label="Expand Prompts"
+                                    >
+                                        <ChevronDown size={16} style={{ transform: isExpanded ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s' }} />
+                                    </button>
                                 </div>
                             </div>
+
+                            {isExpanded && (
+                                <div className="connector-prompts">
+                                    {skill.examplePrompts.map((prompt, i) => (
+                                        <button
+                                            key={i}
+                                            className="connector-prompt-btn"
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                onSelectSkill(skill.id, prompt);
+                                            }}
+                                        >
+                                            "{prompt}"
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
                         </div>
-                    )}
-                </div>
+                    );
+                })}
+
+                {displayedSkills.length === 0 && (
+                    <div style={{ color: 'var(--text-muted)', fontSize: '14px', paddingTop: '16px' }}>
+                        No skills found matching your criteria.
+                    </div>
+                )}
             </div>
         </div>
     );
