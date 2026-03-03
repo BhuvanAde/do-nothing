@@ -1302,19 +1302,20 @@ button {
 
 .memory-stats-grid {
     display: flex;
-    gap: 16px;
+    gap: 12px;
     align-items: stretch;
+    flex-wrap: wrap;
 }
 
 .memory-stat-card {
-    flex: 1;
+    flex: 1 1 120px;
     background-color: var(--bg-surface);
     border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    padding: 16px;
+    border-radius: var(--radius-md);
+    padding: 12px;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 6px;
     position: relative;
     overflow: hidden;
 }
@@ -1331,21 +1332,22 @@ button {
 }
 
 .memory-stat-label {
-    font-size: 13px;
+    font-size: 11px;
     color: var(--text-muted);
     font-weight: 500;
     text-transform: uppercase;
     letter-spacing: 0.05em;
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 4px;
+    white-space: nowrap;
 }
 
 .memory-stat-value {
-    font-size: 28px;
-    font-weight: 300;
+    font-size: 24px;
+    font-weight: 400;
     color: var(--text-primary);
-    line-height: 1;
+    line-height: 1.1;
 }
 
 /* Base sections within Memory layout */
