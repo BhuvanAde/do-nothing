@@ -31,6 +31,11 @@ Key DOM patterns:
 - People cards: Usually in <li> elements within search results
 - Connection modal: Look for "Add a note" button, then text area, then "Send" button
 - Names: Usually in <span> with class containing "entity-result__title"
+Execution strategy:
+1) Extract visible candidate cards once, then operate card-by-card.
+2) Avoid repeated full DOM snapshots after each click; rely on action result and DOM change markers.
+3) After a batch or at completion, do a single final evaluation snapshot if needed.
+4) Use valid selectors only; do not use :has-text(). Use text:Connect or button[aria-label*="Connect"].
 Always add a brief delay between actions to appear human-like. Report progress after each connection.`,
         actions: ['click', 'type', 'scroll', 'waitForElement', 'extractText'],
     },
@@ -272,6 +277,53 @@ export function getSkillsForUrl(url: string): Skill[] {
 
 export function getSkillById(id: string): Skill | undefined {
     return SKILLS.find(skill => skill.id === id);
+}
+
+function scoreIntentMatch(skill: Skill, message: string): number {
+    const text = message.toLowerCase();
+    let score = 0;
+
+    const keywordMap: Record<string, string[]> = {
+        'linkedin-connect': ['connect', 'connection', 'invite', 'add note', 'request'],
+        'linkedin-outreach': ['message', 'dm', 'outreach', 'reply'],
+        'linkedin-follow': ['follow', 'followers', 'following'],
+        'job-applier': ['apply', 'application', 'easy apply', 'job'],
+        'data-extractor': ['extract', 'scrape', 'emails', 'phone', 'table', 'data'],
+        'page-summarizer': ['summarize', 'summary', 'tldr', 'key points'],
+        'form-filler': ['fill form', 'autofill', 'application form'],
+        'auto-scroller': ['scroll', 'infinite', 'load more'],
+    };
+
+    for (const keyword of keywordMap[skill.id] || []) {
+        if (text.includes(keyword)) score += 3;
+    }
+
+    for (const prompt of skill.examplePrompts) {
+        const words = prompt.toLowerCase().split(/\W+/).filter(w => w.length > 3);
+        let overlap = 0;
+        for (const w of words) {
+            if (text.includes(w)) overlap++;
+        }
+        score += Math.min(overlap, 5);
+    }
+
+    return score;
+}
+
+export function inferSkillForMessage(url: string, message: string): Skill | undefined {
+    const candidates = getSkillsForUrl(url);
+    if (candidates.length === 0) return undefined;
+
+    let best: { skill: Skill; score: number } | undefined;
+    for (const skill of candidates) {
+        const score = scoreIntentMatch(skill, message);
+        if (!best || score > best.score) {
+            best = { skill, score };
+        }
+    }
+
+    if (!best || best.score < 2) return undefined;
+    return best.skill;
 }
 
 export function getSkillsByCategory(category: string): Skill[] {

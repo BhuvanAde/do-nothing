@@ -6,7 +6,7 @@ import { memoryStore } from './memory';
 import { sessionManager, type ChatMessage } from './session';
 import { runAgent, getSettings, saveSettings, simpleGenerate, type GeminiSettings } from './gemini';
 import { buildSystemPrompt, buildUserMessage, type PageContext } from './context';
-import { SKILLS, getSkillsForUrl, getSkillById } from './skills';
+import { SKILLS, getSkillsForUrl, getSkillById, inferSkillForMessage, type Skill } from './skills';
 
 // ─── Lifecycle ───────────────────────────────────────────────
 
@@ -42,6 +42,31 @@ interface DomCacheEntry {
 }
 
 const domCacheByTab = new Map<number, DomCacheEntry>();
+
+interface DomTaskState {
+    pendingDomChange: boolean;
+    finalSnapshotCaptured: boolean;
+}
+
+type SnapshotStrategy = 'on-change' | 'final-only';
+
+interface DomExecutionPolicy {
+    snapshotStrategy: SnapshotStrategy;
+    refreshMaxChars: number;
+}
+
+function getDomPolicyForSkill(skill?: Skill): DomExecutionPolicy {
+    if (skill?.id === 'linkedin-connect') {
+        return {
+            snapshotStrategy: 'final-only',
+            refreshMaxChars: 1600,
+        };
+    }
+    return {
+        snapshotStrategy: 'on-change',
+        refreshMaxChars: 2500,
+    };
+}
 
 // ─── DOM Action Execution ────────────────────────────────────
 
@@ -98,7 +123,13 @@ async function readDomSnapshot(tabId: number, maxDepth = 6): Promise<string | un
     }
 }
 
-async function executeDomAction(tabId: number, action: string, args: Record<string, any>): Promise<string> {
+async function executeDomAction(
+    tabId: number,
+    action: string,
+    args: Record<string, any>,
+    policy: DomExecutionPolicy,
+    taskState: DomTaskState,
+): Promise<string> {
     const isMutationCandidate = ['dom_click', 'dom_type', 'dom_scroll', 'dom_wait'].includes(action);
     const previousCache = domCacheByTab.get(tabId) || {};
     const beforeState = isMutationCandidate ? (previousCache.state || await readDomState(tabId)) : previousCache.state;
@@ -130,6 +161,13 @@ async function executeDomAction(tabId: number, action: string, args: Record<stri
         return `${result}\n[DOM changed: no]`;
     }
 
+    taskState.pendingDomChange = true;
+
+    if (policy.snapshotStrategy === 'final-only') {
+        domCacheByTab.set(tabId, cacheEntry);
+        return `${result}\n[DOM changed: yes, hash ${beforeState?.hash?.slice(0, 8) || 'none'} -> ${afterState.hash.slice(0, 8)}]\n[DOM snapshot deferred: final evaluation mode]`;
+    }
+
     const snapshot = await readDomSnapshot(tabId, 6);
     if (snapshot) {
         cacheEntry.snapshot = snapshot;
@@ -140,7 +178,7 @@ async function executeDomAction(tabId: number, action: string, args: Record<stri
         return `${result}\n[DOM changed: yes, hash ${beforeState?.hash?.slice(0, 8) || 'none'} -> ${afterState.hash.slice(0, 8)}]`;
     }
 
-    const maxSnapshotLen = 6000;
+    const maxSnapshotLen = policy.refreshMaxChars;
     const trimmed = snapshot.length > maxSnapshotLen
         ? `${snapshot.slice(0, maxSnapshotLen)}\n... (truncated refresh)`
         : snapshot;
@@ -275,17 +313,41 @@ async function handleMessage(message: any): Promise<unknown> {
                 // STEP 2: Build context (system prompt + user message with DOM)
                 notifySidePanel({ type: 'PIPELINE_STEP', step: 'context', status: 'start', detail: 'Building context...' });
 
+                const explicitSkill = message.skillId ? getSkillById(message.skillId) : undefined;
+                const inferredSkill = !explicitSkill
+                    ? inferSkillForMessage(page?.url || activeTab.url || '', message.content || '')
+                    : undefined;
+                const activeSkill = explicitSkill || inferredSkill;
+
                 let skillContext = '';
-                if (message.skillId) {
-                    const skill = getSkillById(message.skillId);
-                    if (skill) skillContext = `\n\n[Active Skill: ${skill.name}]\n${skill.systemPrompt}`;
+                if (activeSkill) {
+                    skillContext = `\n\n[Active Skill: ${activeSkill.name}]\n${activeSkill.systemPrompt}`;
+                    if (inferredSkill) {
+                        notifySidePanel({
+                            type: 'PIPELINE_STEP',
+                            step: 'context',
+                            status: 'done',
+                            detail: `Auto-selected skill: ${activeSkill.name}`,
+                        });
+                    }
                 }
 
                 const systemPrompt = buildSystemPrompt(page);
                 const userContent = buildUserMessage(message.content + skillContext, page);
                 const history = sessionManager.getHistory(session.id).slice(0, -2); // Exclude current pair
 
-                notifySidePanel({ type: 'PIPELINE_STEP', step: 'context', status: 'done', detail: `${history.length} prior messages${page?.snapshot ? ' + DOM' : ''}` });
+                notifySidePanel({
+                    type: 'PIPELINE_STEP',
+                    step: 'context',
+                    status: 'done',
+                    detail: `${history.length} prior messages${page?.snapshot ? ' + DOM' : ''}${activeSkill ? ` + skill:${activeSkill.id}` : ''}`,
+                });
+
+                const domPolicy = getDomPolicyForSkill(activeSkill);
+                const domTaskState: DomTaskState = {
+                    pendingDomChange: false,
+                    finalSnapshotCaptured: false,
+                };
 
                 // STEPS 3-4-5: Gemini decides actions → execute → loop
                 const response = await runAgent(
@@ -293,7 +355,7 @@ async function handleMessage(message: any): Promise<unknown> {
                     userContent,
                     message.content,
                     history,
-                    (action, args) => executeDomAction(targetTabId, action, args),
+                    (action, args) => executeDomAction(targetTabId, action, args, domPolicy, domTaskState),
                     {
                         onText: (text) => {
                             notifySidePanel({
@@ -328,6 +390,20 @@ async function handleMessage(message: any): Promise<unknown> {
                         },
                     }
                 );
+
+                if (domPolicy.snapshotStrategy === 'final-only' && domTaskState.pendingDomChange && !domTaskState.finalSnapshotCaptured) {
+                    notifySidePanel({ type: 'PIPELINE_STEP', step: 'page', status: 'start', detail: 'Final DOM evaluation...' });
+                    const finalSnapshot = await readDomSnapshot(targetTabId, 6);
+                    const finalState = await readDomState(targetTabId);
+                    domCacheByTab.set(targetTabId, { snapshot: finalSnapshot, state: finalState });
+                    domTaskState.finalSnapshotCaptured = true;
+                    notifySidePanel({
+                        type: 'PIPELINE_STEP',
+                        step: 'page',
+                        status: 'done',
+                        detail: finalSnapshot ? `Final DOM captured (${finalSnapshot.length} chars)` : 'Final DOM evaluation complete',
+                    });
+                }
 
                 // Save final response
                 sessionManager.updateMessage(session.id, aId, { content: response, status: 'complete' });

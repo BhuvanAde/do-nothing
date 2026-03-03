@@ -24,16 +24,20 @@ Use these selector patterns:
 - CSS: button.primary, #submit, input[name="email"], a[href*="profile"]
 - Text match: text:Follow, text:Send Message, text:Sign In
 - XPath: //button[contains(text(), "Follow")]
+Important: Do NOT use Playwright-style selectors like :has-text(). Use text:... instead.
 
 ## RULES
 1. ALWAYS use function calls to interact with pages — do NOT just describe what you would do
 2. Read the DOM snapshot to understand the page structure and find the right selectors
 3. If an element isn't found, try text: selectors or call dom_snapshot() for a fresh view
-4. For multi-step tasks, do them step by step, reporting progress
+4. Minimize rounds: batch independent actions in the same turn when safe
 5. If a selector fails, try alternatives before giving up
 6. Be concise in your text responses
 7. Use DOM change markers from tool results: if result says "[DOM changed: no]", do not repeat the same selector blindly
-8. If repeated tool attempts are not making progress, STOP calling tools and provide a best-effort synopsis + final answer`;
+8. Do not call dom_snapshot repeatedly unless page changed or selectors are failing
+9. If tool result says "[DOM snapshot deferred: final evaluation mode]", continue task without forcing snapshot on each click
+10. If repeated tool attempts are not making progress, STOP calling tools and provide a best-effort synopsis + final answer
+11. Prefer minimum rounds: if task is complete after the current action batch, STOP and return final answer immediately`;
 
 export interface PageContext {
     url: string;

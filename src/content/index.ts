@@ -26,6 +26,17 @@ function normalizeTextForMatch(value?: string | null): string {
     return (value || '').replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
+function isCssTokenSafe(token: string): boolean {
+    return /^[A-Za-z0-9_-]+$/.test(token);
+}
+
+function sanitizeSelector(selector: string): string {
+    let s = (selector || '').trim();
+    s = s.replace(/[;\s]+$/g, '');
+    s = s.replace(/,+$/g, '');
+    return s;
+}
+
 function isVisibleForMatch(el: Element): boolean {
     const htmlEl = el as HTMLElement;
     if (htmlEl.hidden || htmlEl.getAttribute('aria-hidden') === 'true') return false;
@@ -62,6 +73,188 @@ function resolveTypeTarget(el: Element): Element {
     return nested || el;
 }
 
+function queryAllSafe(selector: string, root: ParentNode = document): Element[] {
+    if (!selector) return [];
+    try {
+        return Array.from(root.querySelectorAll(selector));
+    } catch {
+        return [];
+    }
+}
+
+function parseHasTextSelector(selector: string): { base: string; text: string } | null {
+    const s = sanitizeSelector(selector);
+    const m = s.match(/^(.*?):has-text\((["'])(.*?)\2\)\s*$/i);
+    if (!m) return null;
+    const base = (m[1] || '*').trim() || '*';
+    const text = normalizeTextForMatch(m[3]);
+    if (!text) return null;
+    return { base, text };
+}
+
+function selectByHasText(selector: string, root: ParentNode = document, limit = 200): Element[] {
+    const parsed = parseHasTextSelector(selector);
+    if (!parsed) return [];
+    const candidates = queryAllSafe(parsed.base, root).slice(0, limit);
+    return candidates
+        .filter(isVisibleForMatch)
+        .filter((el) => {
+            const text = normalizeTextForMatch((el as HTMLElement).innerText || el.textContent);
+            const aria = normalizeTextForMatch(el.getAttribute('aria-label'));
+            const title = normalizeTextForMatch(el.getAttribute('title'));
+            return text.includes(parsed.text) || aria.includes(parsed.text) || title.includes(parsed.text);
+        });
+}
+
+function findInScope(root: ParentNode, selector: string): Element | null {
+    const normalizedSelector = sanitizeSelector(selector);
+    if (!normalizedSelector) return null;
+
+    if (normalizedSelector.startsWith('text:')) {
+        const searchText = normalizeTextForMatch(normalizedSelector.slice(5));
+        if (!searchText) return null;
+        const nodes = queryAllSafe('*', root).slice(0, 400);
+        for (const node of nodes) {
+            const text = normalizeTextForMatch((node as HTMLElement).innerText || node.textContent);
+            const aria = normalizeTextForMatch(node.getAttribute('aria-label'));
+            const title = normalizeTextForMatch(node.getAttribute('title'));
+            if (text.includes(searchText) || aria.includes(searchText) || title.includes(searchText)) {
+                return node;
+            }
+        }
+        return null;
+    }
+
+    if (normalizedSelector.startsWith('//') || normalizedSelector.startsWith('(//')) {
+        try {
+            const doc = root instanceof Document ? root : document;
+            const xpathResult = doc.evaluate(
+                normalizedSelector,
+                root as Node,
+                null,
+                XPathResult.FIRST_ORDERED_NODE_TYPE,
+                null
+            );
+            return xpathResult.singleNodeValue as Element | null;
+        } catch {
+            return null;
+        }
+    }
+
+    const hasTextMatches = selectByHasText(normalizedSelector, root, 250);
+    if (hasTextMatches.length > 0) return hasTextMatches[0];
+
+    try {
+        return (root as Element | Document).querySelector(normalizedSelector);
+    } catch {
+        return null;
+    }
+}
+
+function buildClassContainsSelector(selector: string): string | null {
+    const tagMatch = selector.match(/^[a-zA-Z][a-zA-Z0-9-]*/);
+    const tag = tagMatch ? tagMatch[0] : '*';
+    const classTokens = Array.from(selector.matchAll(/\.([A-Za-z0-9_-]+)/g))
+        .map(m => m[1])
+        .filter(Boolean);
+
+    if (classTokens.length === 0) return null;
+
+    const normalized = classTokens.map(t => t.length > 24 ? t.slice(0, 24) : t);
+    return `${tag}${normalized.map(t => `[class*="${t}"]`).join('')}`;
+}
+
+function inferContainerElementsFromFields(
+    fields: Array<{ name: string; selector: string; attribute?: string }>,
+    limit: number,
+): Element[] {
+    const scoreByContainer = new Map<Element, number>();
+
+    for (const field of fields) {
+        const fieldMatches = findElements(field.selector, 120);
+        for (const match of fieldMatches) {
+            let current: Element | null = match;
+            let hops = 0;
+
+            while (current && hops < 7) {
+                if (
+                    current.matches('li, article, [role="listitem"], .entity-result, .reusable-search__result-container, .mn-discovery-entity-card')
+                    || (current.tagName.toLowerCase() === 'div' && current.children.length >= 2)
+                ) {
+                    scoreByContainer.set(current, (scoreByContainer.get(current) || 0) + 1);
+                    break;
+                }
+                current = current.parentElement;
+                hops++;
+            }
+        }
+    }
+
+    return Array.from(scoreByContainer.entries())
+        .sort((a, b) => b[1] - a[1])
+        .map(([el]) => el)
+        .filter(isVisibleForMatch)
+        .slice(0, limit);
+}
+
+function findListContainers(
+    containerSelector: string,
+    fields: Array<{ name: string; selector: string; attribute?: string }>,
+    limit = 50,
+): { containers: Element[]; strategy: string; attempted: string[] } {
+    const attempted: string[] = [];
+    const seen = new Set<Element>();
+
+    const add = (elements: Element[]): Element[] => {
+        const out: Element[] = [];
+        for (const el of elements) {
+            if (seen.has(el)) continue;
+            seen.add(el);
+            out.push(el);
+            if (seen.size >= limit) break;
+        }
+        return out;
+    };
+
+    attempted.push(containerSelector);
+    let containers = add(findElements(containerSelector, limit));
+    if (containers.length > 0) return { containers, strategy: 'exact', attempted };
+
+    const fuzzyClassSelector = buildClassContainsSelector(containerSelector);
+    if (fuzzyClassSelector) {
+        attempted.push(fuzzyClassSelector);
+        containers = add(findElements(fuzzyClassSelector, limit));
+        if (containers.length > 0) return { containers, strategy: 'fuzzy-class', attempted };
+    }
+
+    const genericListSelector = 'li, article, [role="listitem"], .entity-result, .reusable-search__result-container, .mn-discovery-entity-card';
+    attempted.push(genericListSelector);
+    const genericCandidates = queryAllSafe(genericListSelector).filter(isVisibleForMatch);
+    if (genericCandidates.length > 0) {
+        const ranked = genericCandidates
+            .map(el => {
+                let score = 0;
+                for (const field of fields) {
+                    if (findInScope(el, field.selector)) score++;
+                }
+                return { el, score };
+            })
+            .filter(x => x.score > 0)
+            .sort((a, b) => b.score - a.score)
+            .slice(0, limit)
+            .map(x => x.el);
+        containers = add(ranked);
+        if (containers.length > 0) return { containers, strategy: 'generic+fields', attempted };
+    }
+
+    const inferred = inferContainerElementsFromFields(fields, limit);
+    attempted.push('inferred-from-fields');
+    containers = add(inferred);
+    if (containers.length > 0) return { containers, strategy: 'inferred', attempted };
+
+    return { containers: [], strategy: 'none', attempted };
+}
+
 function collectElementsIncludingShadow(root: ParentNode = document, limit = 5000): Element[] {
     const out: Element[] = [];
 
@@ -90,9 +283,12 @@ function collectElementsIncludingShadow(root: ParentNode = document, limit = 500
 
 // Smart element finder — supports CSS, XPath, and text-based selection
 function findElement(selector: string): Element | null {
+    const normalizedSelector = sanitizeSelector(selector);
+    if (!normalizedSelector) return null;
+
     // Text-based matching
-    if (selector.startsWith('text:')) {
-        const searchText = normalizeTextForMatch(selector.slice(5));
+    if (normalizedSelector.startsWith('text:')) {
+        const searchText = normalizeTextForMatch(normalizedSelector.slice(5));
         if (!searchText) return null;
 
         const candidates = collectElementsIncludingShadow(document, 6000);
@@ -134,16 +330,21 @@ function findElement(selector: string): Element | null {
     }
 
     // XPath
-    if (selector.startsWith('//') || selector.startsWith('(//')) {
+    if (normalizedSelector.startsWith('//') || normalizedSelector.startsWith('(//')) {
         const result = document.evaluate(
-            selector, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null
+            normalizedSelector, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null
         );
         return result.singleNodeValue as Element | null;
     }
 
+    const hasTextMatches = selectByHasText(normalizedSelector, document, 300);
+    if (hasTextMatches.length > 0) {
+        return resolveClickTarget(hasTextMatches[0]);
+    }
+
     // CSS selector
     try {
-        return document.querySelector(selector);
+        return document.querySelector(normalizedSelector);
     } catch {
         return null;
     }
@@ -151,8 +352,11 @@ function findElement(selector: string): Element | null {
 
 // Find all matching elements
 function findElements(selector: string, limit = 20): Element[] {
-    if (selector.startsWith('text:')) {
-        const searchText = normalizeTextForMatch(selector.slice(5));
+    const normalizedSelector = sanitizeSelector(selector);
+    if (!normalizedSelector) return [];
+
+    if (normalizedSelector.startsWith('text:')) {
+        const searchText = normalizeTextForMatch(normalizedSelector.slice(5));
         const results: Element[] = [];
         for (const el of collectElementsIncludingShadow(document, 6000)) {
             if (results.length >= limit) break;
@@ -169,11 +373,40 @@ function findElements(selector: string, limit = 20): Element[] {
         return results;
     }
 
+    const hasTextMatches = selectByHasText(normalizedSelector, document, Math.max(limit * 20, 200));
+    if (hasTextMatches.length > 0) {
+        return hasTextMatches.slice(0, limit).map(resolveClickTarget);
+    }
+
     try {
-        return Array.from(document.querySelectorAll(selector)).slice(0, limit);
+        return Array.from(document.querySelectorAll(normalizedSelector)).slice(0, limit);
     } catch {
         return [];
     }
+}
+
+function deriveFallbackSelectors(selector: string): string[] {
+    const out: string[] = [];
+    const s = selector.toLowerCase();
+    const quoted = Array.from(selector.matchAll(/["']([^"']+)["']/g))
+        .map((m) => normalizeTextForMatch(m[1]))
+        .filter(Boolean);
+
+    for (const q of quoted) {
+        if (q.length >= 3) out.push(`text:${q}`);
+    }
+
+    if (s.includes('connect')) {
+        out.push('text:connect');
+        out.push('button[aria-label*="Connect"]');
+        out.push('button[aria-label*="Invite"]');
+    }
+
+    if (s.includes('message')) {
+        out.push('text:message');
+    }
+
+    return Array.from(new Set(out.map(sanitizeSelector))).filter(Boolean);
 }
 
 // Simulate human-like click
@@ -267,9 +500,9 @@ function selectorHint(el: Element): string {
 
     const classes = (htmlEl.className || '')
         .split(/\s+/)
-        .filter(Boolean)
+        .filter(c => Boolean(c) && isCssTokenSafe(c) && c.length <= 80)
         .slice(0, 2)
-        .map(c => normalizeValue(c, 24));
+        .map(c => normalizeValue(c, 80));
     if (classes.length > 0) return `${el.tagName.toLowerCase()}.${classes.join('.')}`;
 
     return el.tagName.toLowerCase();
@@ -390,8 +623,12 @@ function walkSnapshot(
             if (!val) continue;
 
             if (attr === 'class') {
-                const classes = val.split(/\s+/).filter(Boolean).slice(0, 3).join(' ');
-                if (classes) attrs.push(`class="${normalizeValue(classes, 60)}"`);
+                const classes = val
+                    .split(/\s+/)
+                    .filter(c => Boolean(c) && isCssTokenSafe(c) && c.length <= 80)
+                    .slice(0, 4)
+                    .join(' ');
+                if (classes) attrs.push(`class="${classes}"`);
                 continue;
             }
 
@@ -465,8 +702,14 @@ async function handleDomAction(
 ): Promise<string> {
     switch (action) {
         case 'dom_click': {
-            const selector = args.selector as string;
-            const found = findElement(selector);
+            const selector = sanitizeSelector(args.selector as string);
+            let found = findElement(selector);
+            if (!found) {
+                for (const fallback of deriveFallbackSelectors(selector)) {
+                    found = findElement(fallback);
+                    if (found) break;
+                }
+            }
             const element = found ? resolveClickTarget(found) : null;
             if (!element) return `Element not found: ${selector}`;
             const htmlEl = element as HTMLInputElement;
@@ -480,7 +723,7 @@ async function handleDomAction(
         }
 
         case 'dom_type': {
-            const selector = args.selector as string;
+            const selector = sanitizeSelector(args.selector as string);
             const text = args.text as string;
             const clearFirst = args.clearFirst !== false;
             const found = findElement(selector);
@@ -505,7 +748,7 @@ async function handleDomAction(
         }
 
         case 'dom_extract': {
-            const selector = args.selector as string;
+            const selector = sanitizeSelector(args.selector as string);
             const limit = (args.limit as number) || 20;
             const elements = findElements(selector, limit);
             if (elements.length === 0) return `No elements found: ${selector}`;
@@ -529,15 +772,18 @@ async function handleDomAction(
         }
 
         case 'dom_extract_list': {
-            const containerSelector = args.containerSelector as string;
+            const containerSelector = sanitizeSelector(args.containerSelector as string);
             const fields = args.fields as Array<{ name: string; selector: string; attribute?: string }>;
-            const containers = findElements(containerSelector, 50);
-            if (containers.length === 0) return `No containers found: ${containerSelector}`;
+            const { containers, strategy, attempted } = findListContainers(containerSelector, fields, 50);
+            if (containers.length === 0) {
+                const attemptedStr = attempted.slice(0, 4).join(' | ');
+                return `No containers found for "${containerSelector}". Tried: ${attemptedStr}`;
+            }
 
             const items = containers.map((container, i) => {
                 const item: Record<string, string> = {};
                 for (const field of fields) {
-                    const el = container.querySelector(field.selector);
+                    const el = findInScope(container, field.selector);
                     if (el) {
                         item[field.name] = field.attribute
                             ? normalizeValue(el.getAttribute(field.attribute) || '', 200)
@@ -547,11 +793,11 @@ async function handleDomAction(
                 return `[${i + 1}] ${JSON.stringify(item)}`;
             });
 
-            return `Extracted ${items.length} items:\n${items.join('\n')}`;
+            return `Extracted ${items.length} items (strategy: ${strategy}):\n${items.join('\n')}`;
         }
 
         case 'dom_wait': {
-            const selector = args.selector as string;
+            const selector = sanitizeSelector(args.selector as string);
             const timeout = (args.timeout as number) || 5000;
             const start = Date.now();
 

@@ -139,7 +139,7 @@ const DOM_FUNCTIONS: FunctionDeclaration[] = [
     },
     {
         name: 'dom_snapshot',
-        description: 'Get a fresh DOM snapshot of the current page.',
+        description: 'Get a fresh DOM snapshot of the current page. Use sparingly (expensive); prefer this after major page changes.',
         parameters: {
             type: SchemaType.OBJECT,
             properties: {
@@ -269,6 +269,51 @@ You must now provide a FINAL answer with NO tool calls. Return the best possible
     return result.response.text().trim();
 }
 
+interface TaskProfile {
+    isSimple: boolean;
+    maxRounds: number;
+    maxToolCalls: number;
+}
+
+function inferTaskProfile(query: string): TaskProfile {
+    const text = (query || '').toLowerCase();
+    const wordCount = text.split(/\s+/).filter(Boolean).length;
+
+    const complexPatterns = [
+        /\ball\b/,
+        /\bevery\b/,
+        /\beach\b/,
+        /\buntil\b/,
+        /\brepeat\b/,
+        /\bscroll\b/,
+        /\bbatch\b/,
+        /\bmultiple\b/,
+        /\bfirst\s+\d+\b/,
+        /\b\d+\b/,
+        /\band then\b/,
+        /\bthen\b/,
+    ];
+
+    const mediumPatterns = [
+        /\bextract\b/,
+        /\bfind\b/,
+        /\blist\b/,
+        /\bsummarize\b/,
+        /\bapply\b/,
+    ];
+
+    const complexHits = complexPatterns.filter((r) => r.test(text)).length;
+    const mediumHits = mediumPatterns.filter((r) => r.test(text)).length;
+
+    if (complexHits >= 2 || wordCount > 18) {
+        return { isSimple: false, maxRounds: 35, maxToolCalls: 90 };
+    }
+    if (complexHits === 1 || mediumHits >= 2 || wordCount > 10) {
+        return { isSimple: false, maxRounds: 22, maxToolCalls: 40 };
+    }
+    return { isSimple: true, maxRounds: 10, maxToolCalls: 14 };
+}
+
 /**
  * Core agent loop:
  * 1. Send user message (with DOM snapshot in context) to Gemini
@@ -352,13 +397,22 @@ export async function runAgent(
     let streamedRoundText = firstTurn.streamedText;
     let accumulatedText = '';
     let round = 0;
-    const maxRounds = 20;
+    const taskProfile = inferTaskProfile(rawUserQuery || userMessage);
+    const maxRounds = taskProfile.maxRounds;
+    const maxToolCalls = taskProfile.maxToolCalls;
     let consecutiveErrors = 0;
-    const maxConsecutiveErrors = 3;
+    const maxConsecutiveErrors = 6;
+    let successfulToolCalls = 0;
     const actionLog: ExecutedAction[] = [];
     let repeatedNoChangeCount = 0;
     let lastNoChangeSignature = '';
-    let endedDueToNoProgress = false;
+    let repeatedCallCount = 0;
+    let lastCallSignature = '';
+    let stopAndFinalize = false;
+    let stopReason = '';
+    let noExecutionProgressRounds = 0;
+
+    callbacks.onStep('llm', 'done', `Adaptive budget: ${maxRounds} rounds / ${maxToolCalls} actions`);
 
     // Step 3-5: Agent loop — execute function calls until we get a text response
     while (round < maxRounds) {
@@ -392,15 +446,22 @@ export async function runAgent(
 
         // Too many consecutive errors = bail out
         if (consecutiveErrors >= maxConsecutiveErrors) {
+            if (successfulToolCalls > 0) {
+                callbacks.onStep('error', 'error', `Transient tool errors (${consecutiveErrors}); continuing with recovery`);
+                consecutiveErrors = 0;
+            } else {
             const errMsg = `\n\n⚠️ Stopped after ${maxConsecutiveErrors} consecutive failed actions. The page structure may not support this task, or the selectors couldn't match. Try rephrasing or navigating to the correct page.`;
             accumulatedText = (accumulatedText || '') + errMsg;
             callbacks.onText(accumulatedText);
             callbacks.onStep('error', 'error', 'Too many failures');
             break;
+            }
         }
 
         // Execute function calls and collect responses
         const functionResponses: FunctionResponsePart[] = [];
+        let roundActionSuccessCount = 0;
+        let roundActionFailureCount = 0;
 
         for (let i = 0; i < parsed.functionCalls.length; i++) {
             const fc = parsed.functionCalls[i].functionCall;
@@ -427,6 +488,7 @@ export async function runAgent(
                 }
                 callbacks.onStep('action', 'done', actionResult.slice(0, 100));
                 consecutiveErrors = 0; // Reset on success
+                successfulToolCalls++;
             } catch (err) {
                 actionResult = `Error: ${err instanceof Error ? err.message : String(err)}`;
                 callbacks.onStep('action', 'error', actionResult.slice(0, 100));
@@ -435,6 +497,20 @@ export async function runAgent(
 
             const noDomProgress = /\[DOM changed:\s*no\]/i.test(actionResult);
             const actionSignature = `${name}:${safeStringify(args)}`;
+
+            if (actionSignature === lastCallSignature) {
+                repeatedCallCount++;
+            } else {
+                repeatedCallCount = 1;
+                lastCallSignature = actionSignature;
+            }
+            if (repeatedCallCount >= 4) {
+                stopAndFinalize = true;
+                stopReason = `Stopped repeated action loop: ${name}`;
+                callbacks.onStep('error', 'error', `Stopped repeated action loop: ${name}`);
+                break;
+            }
+
             if (noDomProgress) {
                 if (actionSignature === lastNoChangeSignature) {
                     repeatedNoChangeCount++;
@@ -443,14 +519,26 @@ export async function runAgent(
                     lastNoChangeSignature = actionSignature;
                 }
 
-                if (repeatedNoChangeCount >= 3) {
-                    endedDueToNoProgress = true;
+                if (repeatedNoChangeCount >= 2) {
+                    stopAndFinalize = true;
+                    stopReason = `Stopped repeated no-op action: ${name}`;
                     callbacks.onStep('error', 'error', `Stopped repeated no-op action: ${name}`);
                     break;
                 }
             } else {
                 repeatedNoChangeCount = 0;
                 lastNoChangeSignature = '';
+            }
+
+            const isActionFailure = /^Error:/i.test(actionResult)
+                || /Element not found:/i.test(actionResult)
+                || /Timeout waiting for element/i.test(actionResult)
+                || /Element found but disabled/i.test(actionResult)
+                || /Unknown action:/i.test(actionResult);
+            if (isActionFailure) {
+                roundActionFailureCount++;
+            } else {
+                roundActionSuccessCount++;
             }
 
             actionLog.push({
@@ -469,9 +557,41 @@ export async function runAgent(
                     response: { result: actionResult },
                 },
             });
+
+            if (actionLog.length >= maxToolCalls) {
+                stopAndFinalize = true;
+                stopReason = `Action budget reached (${maxToolCalls})`;
+                callbacks.onStep('error', 'error', stopReason);
+                break;
+            }
         }
 
-        if (endedDueToNoProgress) {
+        if (
+            taskProfile.isSimple
+            && round === 1
+            && roundActionSuccessCount > 0
+            && roundActionFailureCount === 0
+            && parsed.functionCalls.length <= 2
+        ) {
+            stopAndFinalize = true;
+            stopReason = 'Simple task appears complete after first action batch';
+            callbacks.onStep('llm', 'done', stopReason);
+        }
+
+        const hadExecutionProgress = !!thisRoundText || roundActionSuccessCount > 0;
+        if (hadExecutionProgress) {
+            noExecutionProgressRounds = 0;
+        } else {
+            noExecutionProgressRounds++;
+        }
+
+        if (noExecutionProgressRounds >= 4) {
+            stopAndFinalize = true;
+            stopReason = 'No execution progress across multiple rounds';
+            callbacks.onStep('error', 'error', stopReason);
+        }
+
+        if (stopAndFinalize) {
             break;
         }
 
@@ -493,11 +613,12 @@ export async function runAgent(
 
     const finalParsed = extractResponseParts(response);
     const shouldForceFinal =
-        endedDueToNoProgress ||
+        stopAndFinalize ||
         (round >= maxRounds && (finalParsed.functionCalls.length > 0 || !accumulatedText));
 
     if (shouldForceFinal) {
-        callbacks.onStep('llm', 'start', `Reached ${maxRounds} rounds. Forcing final synopsis...`);
+        const reasonLabel = stopReason || `Reached ${maxRounds} rounds`;
+        callbacks.onStep('llm', 'start', `${reasonLabel}. Forcing final synopsis...`);
         try {
             const forced = await forceFinalAnswer(
                 genAI,
@@ -508,9 +629,12 @@ export async function runAgent(
                 actionLog
             );
             if (forced) {
+                const statusLine = stopReason
+                    ? `⚠️ ${stopReason}. Finalized with best-effort synthesis.`
+                    : `⚠️ Reached max tool rounds (${maxRounds}). Finalized with best-effort synthesis.`;
                 accumulatedText = appendRoundText(
                     accumulatedText,
-                    `⚠️ Reached max tool rounds (${maxRounds}). Finalized with best-effort synthesis.\n\n${forced}`
+                    `${statusLine}\n\n${forced}`
                 );
             }
             callbacks.onStep('llm', 'done', 'Final synopsis ready');
