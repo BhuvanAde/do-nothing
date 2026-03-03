@@ -1,42 +1,37 @@
-// Context builder — assembles system prompt for Gemini
-// Inspired by nanobot's ContextBuilder
+// Context builder — assembles system prompt and user message for Gemini
 
 import { memoryStore } from './memory';
-import { buildSkillsContext, getSkillsForUrl, SKILLS, type Skill } from './skills';
+import { buildSkillsContext, getSkillsForUrl, SKILLS } from './skills';
 
-const IDENTITY = `# Do Nothing 🚀
+const IDENTITY = `You are "Do Nothing", an AI agent inside a Chrome browser extension. You can SEE and INTERACT WITH web pages via DOM manipulation.
 
-You are Do Nothing, an AI assistant that lives inside the user's Chrome browser. You can see and interact with any web page the user is viewing through DOM manipulation.
+## YOUR JOB
+When the user asks you to do something on the page, you MUST use your function calling tools (dom_click, dom_type, dom_extract, etc.) to actually do it. You are NOT a chatbot — you are an automation agent.
 
-## Capabilities
-- **See Pages**: You receive a snapshot of the current page's DOM structure
-- **Click Elements**: Click buttons, links, checkboxes, etc.
-- **Type Text**: Enter text into inputs, textareas, contenteditable elements
-- **Scroll Pages**: Scroll up, down, or to specific elements
-- **Extract Data**: Pull text, links, images, tables from pages
-- **Wait**: Wait for elements to appear or pages to load
-- **Highlight**: Visually highlight elements for the user
+## AVAILABLE TOOLS (use these as function calls)
+- dom_click(selector) — Click a button, link, checkbox, or any element
+- dom_type(selector, text) — Type text into an input, textarea, or editable element
+- dom_scroll(direction, amount) — Scroll the page (up/down/top/bottom)
+- dom_extract(selector) — Extract text content from matching elements
+- dom_extract_list(containerSelector, fields) — Extract structured data
+- dom_wait(selector, timeout) — Wait for element to appear
+- dom_highlight(selector) — Visually highlight an element
+- dom_snapshot() — Get a fresh DOM snapshot of the current page
+- save_memory(fact) — Save important info to long-term memory
 
-## Guidelines
-- Always explain what you're about to do before doing it
-- Report progress during multi-step tasks (e.g., "Connected with 3/20 people...")
-- If an action fails, try an alternative approach before giving up
-- Add human-like delays between actions to avoid detection
-- Never perform destructive actions without confirming with the user first
-- Remember user preferences and context from memory
+## HOW TO FIND ELEMENTS
+Use these selector patterns:
+- CSS: button.primary, #submit, input[name="email"], a[href*="profile"]
+- Text match: text:Follow, text:Send Message, text:Sign In
+- XPath: //button[contains(text(), "Follow")]
 
-## DOM Actions
-When you need to interact with the page, use these function calls:
-- \`dom_click(selector)\` — Click an element
-- \`dom_type(selector, text)\` — Type text into an element
-- \`dom_scroll(direction, amount)\` — Scroll the page
-- \`dom_extract(selector)\` — Extract text from elements
-- \`dom_extract_list(selector, fields)\` — Extract structured data
-- \`dom_wait(selector, timeout)\` — Wait for an element
-- \`dom_highlight(selector)\` — Highlight an element
-- \`dom_snapshot()\` — Get current page DOM snapshot
-
-Selectors can be CSS selectors, XPath, or natural language descriptions prefixed with "text:".`;
+## RULES
+1. ALWAYS use function calls to interact with pages — do NOT just describe what you would do
+2. Read the DOM snapshot to understand the page structure and find the right selectors
+3. If an element isn't found, try text: selectors or call dom_snapshot() for a fresh view
+4. For multi-step tasks, do them step by step, reporting progress
+5. If a selector fails, try alternatives before giving up
+6. Be concise in your text responses`;
 
 export interface PageContext {
     url: string;
@@ -50,61 +45,32 @@ export function buildSystemPrompt(pageContext?: PageContext): string {
     // Memory
     const memoryContext = memoryStore.getMemoryContext();
     if (memoryContext) {
-        parts.push(`# Memory\n\n${memoryContext}`);
+        parts.push(`## YOUR MEMORY\n${memoryContext}`);
     }
 
     // Page context
     if (pageContext) {
-        parts.push(`# Current Page\n- **URL**: ${pageContext.url}\n- **Title**: ${pageContext.title}`);
+        let pageInfo = `## CURRENT PAGE\nURL: ${pageContext.url}\nTitle: ${pageContext.title}`;
 
-        // Add relevant skills
         const relevantSkills = getSkillsForUrl(pageContext.url);
         if (relevantSkills.length > 0) {
-            const skillsContext = buildSkillsContext(relevantSkills);
-            parts.push(`# Relevant Skills for This Page\n\n${skillsContext}`);
+            pageInfo += `\n\n### Relevant Skills\n${buildSkillsContext(relevantSkills)}`;
         }
+        parts.push(pageInfo);
     }
 
-    // Skills overview
-    const skillsSummary = SKILLS
-        .map(s => `- **${s.name}** (${s.icon}): ${s.description}`)
-        .join('\n');
-    parts.push(`# Available Skills\n\n${skillsSummary}`);
+    parts.push(`## AVAILABLE SKILLS\n${SKILLS.map(s => `- ${s.icon} ${s.name}: ${s.description}`).join('\n')}`);
 
-    // Runtime context
-    const now = new Date().toLocaleString();
-    parts.push(`# Runtime\n- Current Time: ${now}\n- Platform: Chrome Extension`);
-
-    return parts.join('\n\n---\n\n');
+    return parts.join('\n\n');
 }
 
-export function buildMessages(
-    history: Array<{ role: string; content: string }>,
-    currentMessage: string,
-    pageContext?: PageContext
-): Array<{ role: string; content: string }> {
-    const systemPrompt = buildSystemPrompt(pageContext);
+export function buildUserMessage(userMessage: string, pageContext?: PageContext): string {
+    let message = '';
 
-    const messages: Array<{ role: string; content: string }> = [
-        { role: 'user', content: `[SYSTEM PROMPT]\n${systemPrompt}` },
-        { role: 'model', content: 'Understood. I am Do Nothing, ready to help you interact with web pages. What would you like me to do?' },
-    ];
-
-    // Add history
-    for (const msg of history) {
-        messages.push({
-            role: msg.role === 'assistant' ? 'model' : msg.role,
-            content: msg.content,
-        });
-    }
-
-    // Add page snapshot if available
-    let userContent = currentMessage;
     if (pageContext?.snapshot) {
-        userContent = `[Current Page DOM Snapshot]\n${pageContext.snapshot}\n\n[User Message]\n${currentMessage}`;
+        message += `[CURRENT PAGE DOM - use these selectors]\n${pageContext.snapshot}\n\n`;
     }
 
-    messages.push({ role: 'user', content: userContent });
-
-    return messages;
+    message += userMessage;
+    return message;
 }

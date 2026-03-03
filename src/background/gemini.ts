@@ -1,6 +1,15 @@
-// Gemini API integration with function calling for DOM actions
+// Gemini API — Agent loop with function calling via ChatSession
+// Uses model.startChat() which handles function response format correctly
 
-import { GoogleGenerativeAI, type Content, type Part, type FunctionDeclaration, SchemaType } from '@google/generative-ai';
+import {
+    GoogleGenerativeAI,
+    type Part,
+    type FunctionDeclaration,
+    type FunctionResponsePart,
+    type FunctionCallPart,
+    SchemaType,
+    FunctionCallingMode,
+} from '@google/generative-ai';
 
 const SETTINGS_KEY = 'donothing_settings';
 
@@ -13,8 +22,8 @@ export interface GeminiSettings {
 
 const DEFAULT_SETTINGS: GeminiSettings = {
     apiKey: '',
-    model: 'gemini-2.0-flash',
-    actionDelay: 800,
+    model: 'gemini-2.5-flash',
+    actionDelay: 500,
     autoConsolidate: true,
 };
 
@@ -30,7 +39,7 @@ export async function saveSettings(settings: Partial<GeminiSettings>): Promise<G
     return updated;
 }
 
-// DOM action function declarations for Gemini function calling
+// DOM action function declarations
 const DOM_FUNCTIONS: FunctionDeclaration[] = [
     {
         name: 'dom_click',
@@ -38,44 +47,44 @@ const DOM_FUNCTIONS: FunctionDeclaration[] = [
         parameters: {
             type: SchemaType.OBJECT,
             properties: {
-                selector: { type: SchemaType.STRING, description: 'CSS selector, XPath, or "text:Button Text" to find the element' },
+                selector: { type: SchemaType.STRING, description: 'CSS selector, XPath, or "text:Button Text"' },
             },
             required: ['selector'],
         },
     },
     {
         name: 'dom_type',
-        description: 'Type text into an input field, textarea, or contenteditable element.',
+        description: 'Type text into an input, textarea, or contenteditable element.',
         parameters: {
             type: SchemaType.OBJECT,
             properties: {
-                selector: { type: SchemaType.STRING, description: 'CSS selector of the input element' },
-                text: { type: SchemaType.STRING, description: 'Text to type into the element' },
-                clearFirst: { type: SchemaType.BOOLEAN, description: 'Whether to clear existing text first (default: true)' },
+                selector: { type: SchemaType.STRING, description: 'CSS selector of the input' },
+                text: { type: SchemaType.STRING, description: 'Text to type' },
+                clearFirst: { type: SchemaType.BOOLEAN, description: 'Clear existing text first' },
             },
             required: ['selector', 'text'],
         },
     },
     {
         name: 'dom_scroll',
-        description: 'Scroll the page in a direction.',
+        description: 'Scroll the page.',
         parameters: {
             type: SchemaType.OBJECT,
             properties: {
-                direction: { type: SchemaType.STRING, description: 'Scroll direction: "up", "down", "top", "bottom"' },
-                amount: { type: SchemaType.NUMBER, description: 'Pixels to scroll (default: 500)' },
+                direction: { type: SchemaType.STRING, description: '"up", "down", "top", or "bottom"' },
+                amount: { type: SchemaType.NUMBER, description: 'Pixels to scroll (default 500)' },
             },
             required: ['direction'],
         },
     },
     {
         name: 'dom_extract',
-        description: 'Extract text content from elements matching a selector.',
+        description: 'Extract text from elements matching a selector.',
         parameters: {
             type: SchemaType.OBJECT,
             properties: {
-                selector: { type: SchemaType.STRING, description: 'CSS selector of elements to extract text from' },
-                limit: { type: SchemaType.NUMBER, description: 'Maximum number of elements to extract (default: 20)' },
+                selector: { type: SchemaType.STRING, description: 'CSS selector' },
+                limit: { type: SchemaType.NUMBER, description: 'Max elements (default 20)' },
             },
             required: ['selector'],
         },
@@ -86,19 +95,19 @@ const DOM_FUNCTIONS: FunctionDeclaration[] = [
         parameters: {
             type: SchemaType.OBJECT,
             properties: {
-                containerSelector: { type: SchemaType.STRING, description: 'CSS selector for the container holding list items' },
+                containerSelector: { type: SchemaType.STRING, description: 'CSS selector for item container' },
                 fields: {
                     type: SchemaType.ARRAY,
                     items: {
                         type: SchemaType.OBJECT,
                         properties: {
                             name: { type: SchemaType.STRING, description: 'Field name' },
-                            selector: { type: SchemaType.STRING, description: 'CSS selector relative to each item' },
-                            attribute: { type: SchemaType.STRING, description: 'Extract attribute instead of text (e.g., "href", "src")' },
+                            selector: { type: SchemaType.STRING, description: 'CSS selector within each item' },
+                            attribute: { type: SchemaType.STRING, description: 'Attribute name (or text)' },
                         },
                         required: ['name', 'selector'],
                     },
-                    description: 'Fields to extract from each list item',
+                    description: 'Fields to extract per item',
                 },
             },
             required: ['containerSelector', 'fields'],
@@ -106,173 +115,231 @@ const DOM_FUNCTIONS: FunctionDeclaration[] = [
     },
     {
         name: 'dom_wait',
-        description: 'Wait for an element to appear on the page.',
+        description: 'Wait for an element to appear.',
         parameters: {
             type: SchemaType.OBJECT,
             properties: {
-                selector: { type: SchemaType.STRING, description: 'CSS selector to wait for' },
-                timeout: { type: SchemaType.NUMBER, description: 'Maximum wait time in ms (default: 5000)' },
+                selector: { type: SchemaType.STRING, description: 'CSS selector' },
+                timeout: { type: SchemaType.NUMBER, description: 'Max wait ms (default 5000)' },
             },
             required: ['selector'],
         },
     },
     {
         name: 'dom_highlight',
-        description: 'Highlight an element on the page with a colored border.',
+        description: 'Highlight an element visually.',
         parameters: {
             type: SchemaType.OBJECT,
             properties: {
-                selector: { type: SchemaType.STRING, description: 'CSS selector of the element to highlight' },
-                color: { type: SchemaType.STRING, description: 'Highlight color (default: "#ff6b35")' },
+                selector: { type: SchemaType.STRING, description: 'CSS selector' },
+                color: { type: SchemaType.STRING, description: 'Highlight color' },
             },
             required: ['selector'],
         },
     },
     {
         name: 'dom_snapshot',
-        description: 'Get a simplified snapshot of the current page DOM.',
+        description: 'Get a fresh DOM snapshot of the current page.',
         parameters: {
             type: SchemaType.OBJECT,
             properties: {
-                maxDepth: { type: SchemaType.NUMBER, description: 'Maximum depth of DOM tree to capture (default: 5)' },
-                selector: { type: SchemaType.STRING, description: 'Optional: only snapshot a specific section' },
+                maxDepth: { type: SchemaType.NUMBER, description: 'DOM tree depth (default 5)' },
             },
         },
     },
     {
         name: 'save_memory',
-        description: 'Save an important fact to long-term memory for future reference.',
+        description: 'Save an important fact to long-term memory.',
         parameters: {
             type: SchemaType.OBJECT,
             properties: {
-                fact: { type: SchemaType.STRING, description: 'The fact to remember (e.g., "User prefers dark mode", "User\'s name is John")' },
+                fact: { type: SchemaType.STRING, description: 'Fact to save' },
             },
             required: ['fact'],
         },
     },
 ];
 
-export type DOMActionCallback = (
-    action: string,
-    args: Record<string, unknown>
-) => Promise<string>;
+export type DOMActionCallback = (action: string, args: Record<string, any>) => Promise<string>;
 
-export async function chat(
-    messages: Array<{ role: string; content: string }>,
-    onDomAction: DOMActionCallback,
-    onStream?: (chunk: string) => void,
-    onToolCall?: (name: string, args: Record<string, unknown>) => void,
+export interface AgentCallbacks {
+    onText: (fullText: string) => void;
+    onToolCall: (name: string, args: Record<string, any>) => void;
+    onToolResult: (name: string, result: string) => void;
+    onStep: (step: string, status: 'start' | 'done' | 'error', detail?: string) => void;
+}
+
+/**
+ * Core agent loop:
+ * 1. Send user message (with DOM snapshot in context) to Gemini
+ * 2. If Gemini responds with function calls → execute them
+ * 3. Send function results back to Gemini
+ * 4. Repeat until Gemini gives a text response (task complete)
+ */
+export async function runAgent(
+    systemPrompt: string,
+    userMessage: string,
+    history: Array<{ role: string; content: string }>,
+    executeDomAction: DOMActionCallback,
+    callbacks: AgentCallbacks,
 ): Promise<string> {
     const settings = await getSettings();
     if (!settings.apiKey) {
-        throw new Error('Please set your Gemini API key in Settings');
+        throw new Error('No API key. Go to Settings and add your Gemini API key.');
     }
+
+    // Step 1: Initialize
+    callbacks.onStep('init', 'start', 'Connecting to Gemini...');
 
     const genAI = new GoogleGenerativeAI(settings.apiKey);
     const model = genAI.getGenerativeModel({
         model: settings.model,
         tools: [{ functionDeclarations: DOM_FUNCTIONS }],
+        toolConfig: {
+            functionCallingConfig: { mode: FunctionCallingMode.AUTO },
+        },
+        systemInstruction: systemPrompt,
     });
 
-    // Convert to Gemini Content format
-    const contents: Content[] = messages.map(msg => ({
-        role: msg.role === 'assistant' ? 'model' : msg.role as 'user' | 'model',
+    callbacks.onStep('init', 'done', `Model: ${settings.model}`);
+
+    // Build chat history from prior messages
+    const chatHistory = history.map(msg => ({
+        role: msg.role === 'assistant' ? 'model' as const : 'user' as const,
         parts: [{ text: msg.content }] as Part[],
     }));
 
-    let iteration = 0;
-    const maxIterations = 30;
-    let finalResponse = '';
+    // Step 2: Start chat session
+    const chat = model.startChat({ history: chatHistory });
 
-    while (iteration < maxIterations) {
-        iteration++;
+    callbacks.onStep('llm', 'start', 'Sending to Gemini...');
 
-        const result = await model.generateContent({ contents });
-        const response = result.response;
+    let result = await chat.sendMessage(userMessage);
+    let response = result.response;
+    let finalText = '';
+    let round = 0;
+    const maxRounds = 25;
+
+    // Step 3-5: Agent loop — execute function calls until we get a text response
+    while (round < maxRounds) {
+        round++;
+
+        // Extract function calls from the response
         const candidate = response.candidates?.[0];
-
         if (!candidate?.content?.parts) {
+            const reason = candidate?.finishReason || 'unknown';
+            console.warn(`[DoNothing] No parts in response, reason: ${reason}`);
             break;
         }
 
-        // Check for function calls
-        const functionCalls = candidate.content.parts.filter(
-            (p): p is Part & { functionCall: { name: string; args: Record<string, unknown> } } =>
-                'functionCall' in p && p.functionCall !== undefined
+        const functionCalls: FunctionCallPart[] = [];
+        const textParts: string[] = [];
+
+        for (const part of candidate.content.parts) {
+            if ('functionCall' in part && part.functionCall) {
+                functionCalls.push(part as FunctionCallPart);
+            }
+            if ('text' in part && part.text) {
+                textParts.push(part.text);
+            }
+        }
+
+        // If there's text, send it to the UI immediately
+        if (textParts.length > 0) {
+            finalText = textParts.join('');
+            callbacks.onText(finalText);
+        }
+
+        callbacks.onStep('llm', 'done',
+            functionCalls.length > 0
+                ? `${functionCalls.length} action(s) to execute`
+                : 'Response ready'
         );
 
-        if (functionCalls.length > 0) {
-            // Add assistant message with function calls
-            contents.push({
-                role: 'model',
-                parts: candidate.content.parts,
-            });
+        // No function calls = we're done
+        if (functionCalls.length === 0) {
+            break;
+        }
 
-            // Execute each function call
-            const functionResponses: Part[] = [];
-            for (const fc of functionCalls) {
-                const { name, args } = fc.functionCall;
-                onToolCall?.(name, args);
+        // Execute function calls and collect responses
+        const functionResponses: FunctionResponsePart[] = [];
 
-                let actionResult: string;
+        for (let i = 0; i < functionCalls.length; i++) {
+            const fc = functionCalls[i].functionCall;
+            const name = fc.name;
+            const args = (fc.args || {}) as Record<string, any>;
+            const label = name.replace('dom_', '').replace(/_/g, ' ');
+
+            callbacks.onToolCall(name, args);
+            callbacks.onStep('action', 'start', `${label} (${i + 1}/${functionCalls.length})`);
+
+            let actionResult: string;
+            try {
                 if (name === 'save_memory') {
-                    // Handle memory saving directly
                     const { memoryStore } = await import('./memory');
-                    const currentMemory = memoryStore.getLongTerm();
                     const fact = args.fact as string;
-                    const newMemory = currentMemory
-                        ? `${currentMemory}\n- ${fact}`
-                        : `- ${fact}`;
-                    await memoryStore.setLongTerm(newMemory);
+                    const current = memoryStore.getLongTerm();
+                    await memoryStore.setLongTerm(current ? `${current}\n- ${fact}` : `- ${fact}`);
                     actionResult = `Saved to memory: "${fact}"`;
                 } else {
-                    // Execute DOM action via content script
-                    actionResult = await onDomAction(name, args);
-
-                    // Add delay between actions for human-like behavior
+                    actionResult = await executeDomAction(name, args);
                     if (settings.actionDelay > 0) {
                         await new Promise(r => setTimeout(r, settings.actionDelay));
                     }
                 }
-
-                functionResponses.push({
-                    functionResponse: {
-                        name,
-                        response: { result: actionResult },
-                    },
-                } as unknown as Part);
+                callbacks.onStep('action', 'done', actionResult.slice(0, 100));
+            } catch (err) {
+                actionResult = `Error: ${err instanceof Error ? err.message : String(err)}`;
+                callbacks.onStep('action', 'error', actionResult.slice(0, 100));
             }
 
-            // Add function responses
-            contents.push({
-                role: 'user',
-                parts: functionResponses,
-            });
+            callbacks.onToolResult(name, actionResult);
 
-            continue; // Loop again for more function calls or final response
+            functionResponses.push({
+                functionResponse: {
+                    name,
+                    response: { result: actionResult },
+                },
+            });
         }
 
-        // No function calls — extract text response
-        const textParts = candidate.content.parts
-            .filter((p): p is Part & { text: string } => 'text' in p && typeof p.text === 'string')
-            .map(p => p.text);
+        // Send function responses back to Gemini (ChatSession handles the format)
+        callbacks.onStep('llm', 'start', `Round ${round + 1} — processing results...`);
 
-        finalResponse = textParts.join('');
-        if (onStream) onStream(finalResponse);
-        break;
+        result = await chat.sendMessage(functionResponses as any as Part[]);
+        response = result.response;
+
+        // Clear text for next round
+        finalText = '';
     }
 
-    if (!finalResponse && iteration >= maxIterations) {
-        finalResponse = `Reached maximum iterations (${maxIterations}). The task may be partially complete.`;
+    // Extract final text if not already set
+    if (!finalText) {
+        const candidate = response.candidates?.[0];
+        if (candidate?.content?.parts) {
+            finalText = candidate.content.parts
+                .filter((p: Part) => 'text' in p && p.text)
+                .map((p: any) => p.text)
+                .join('');
+        }
     }
 
-    return finalResponse;
+    if (!finalText && round >= maxRounds) {
+        finalText = `Reached max rounds (${maxRounds}). Task may be incomplete.`;
+    }
+
+    if (!finalText) {
+        finalText = 'I was unable to generate a response. Please try again.';
+    }
+
+    callbacks.onText(finalText);
+    callbacks.onStep('complete', 'done', 'Done');
+    return finalText;
 }
 
 export async function simpleGenerate(prompt: string): Promise<string> {
     const settings = await getSettings();
     if (!settings.apiKey) throw new Error('No API key');
-
     const genAI = new GoogleGenerativeAI(settings.apiKey);
     const model = genAI.getGenerativeModel({ model: settings.model });
     const result = await model.generateContent(prompt);

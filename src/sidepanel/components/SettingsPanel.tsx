@@ -12,17 +12,19 @@ interface SettingsPanelProps {
 }
 
 const MODELS = [
-    { id: 'gemini-2.0-flash', name: 'Gemini 2.0 Flash', desc: 'Fast & capable' },
-    { id: 'gemini-2.0-flash-lite', name: 'Gemini 2.0 Flash Lite', desc: 'Fastest, lightweight' },
-    { id: 'gemini-1.5-pro', name: 'Gemini 1.5 Pro', desc: 'Most capable' },
-    { id: 'gemini-1.5-flash', name: 'Gemini 1.5 Flash', desc: 'Fast & balanced' },
+    { id: 'gemini-3.1-pro-preview', name: 'Gemini 3.1 Pro', desc: 'Latest & smartest' },
+    { id: 'gemini-3-flash-preview', name: 'Gemini 3 Flash', desc: 'Fast + frontier-class' },
+    { id: 'gemini-3-pro-preview', name: 'Gemini 3 Pro', desc: 'Advanced reasoning' },
+    { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', desc: 'Stable & efficient' },
+    { id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro', desc: 'Powerful & stable' },
+    { id: 'gemini-2.0-flash', name: 'Gemini 2.0 Flash', desc: 'Legacy fast' },
 ];
 
 export function SettingsPanel({ onApiKeyChange }: SettingsPanelProps) {
     const [settings, setSettings] = useState<Settings>({
         apiKey: '',
-        model: 'gemini-2.0-flash',
-        actionDelay: 800,
+        model: 'gemini-2.5-flash',
+        actionDelay: 600,
         autoConsolidate: true,
     });
     const [saved, setSaved] = useState(false);
@@ -132,7 +134,7 @@ export function SettingsPanel({ onApiKeyChange }: SettingsPanelProps) {
                         step={100}
                     />
                     <span style={{ fontSize: '10px', color: 'var(--text-muted)', marginTop: '4px', display: 'block' }}>
-                        Delay between DOM actions for human-like behavior. 0 = no delay.
+                        Delay between DOM actions for human-like behavior. 0 = instant.
                     </span>
                 </div>
                 <div className="settings-field">
@@ -172,7 +174,7 @@ export function SettingsPanel({ onApiKeyChange }: SettingsPanelProps) {
 
             {/* Save Button */}
             <button
-                className={`btn btn-primary ${saved ? '' : ''}`}
+                className="btn btn-primary"
                 onClick={handleSave}
                 style={{ width: '100%', padding: '10px', fontSize: '13px' }}
             >

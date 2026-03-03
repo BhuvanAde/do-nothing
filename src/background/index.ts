@@ -1,164 +1,160 @@
-// Background service worker — main entry point
-// Routes messages between content script, side panel, and Gemini API
+// Background service worker — main orchestrator
+// Implements the 5-step agent loop:
+// 1. Read DOM → 2. Understand intent → 3. Decide actions → 4. Execute → 5. Loop
 
 import { memoryStore } from './memory';
 import { sessionManager, type ChatMessage } from './session';
-import { chat, getSettings, saveSettings, simpleGenerate, type GeminiSettings } from './gemini';
-import { buildMessages, type PageContext } from './context';
+import { runAgent, getSettings, saveSettings, simpleGenerate, type GeminiSettings } from './gemini';
+import { buildSystemPrompt, buildUserMessage, type PageContext } from './context';
 import { SKILLS, getSkillsForUrl, getSkillById } from './skills';
 
-// Initialize on install
+// ─── Lifecycle ───────────────────────────────────────────────
+
 chrome.runtime.onInstalled.addListener(() => {
-    console.log('Do Nothing extension installed');
+    console.log('[DoNothing] Extension installed');
 });
 
-// Open side panel on action click
 chrome.action.onClicked.addListener((tab) => {
-    if (tab.id) {
-        chrome.sidePanel.open({ tabId: tab.id });
-    }
+    if (tab.id) chrome.sidePanel.open({ tabId: tab.id });
 });
 
-// Initialize stores
 async function init() {
     await memoryStore.load();
     await sessionManager.load();
-    console.log('Do Nothing initialized');
+    console.log('[DoNothing] Initialized');
 }
-
 init();
 
-// Message types
-type MessageType =
-    | { type: 'CHAT_MESSAGE'; content: string; skillId?: string }
-    | { type: 'GET_SESSIONS' }
-    | { type: 'GET_ACTIVE_SESSION' }
-    | { type: 'NEW_SESSION' }
-    | { type: 'DELETE_SESSION'; sessionId: string }
-    | { type: 'GET_MEMORY' }
-    | { type: 'UPDATE_MEMORY'; longTerm: string }
-    | { type: 'CLEAR_MEMORY' }
-    | { type: 'GET_SETTINGS' }
-    | { type: 'SAVE_SETTINGS'; settings: Partial<GeminiSettings> }
-    | { type: 'GET_SKILLS'; url?: string }
-    | { type: 'DOM_ACTION_RESULT'; requestId: string; result: string }
-    | { type: 'CANCEL_TASK' };
-
-// Track pending DOM actions
-const pendingDomActions = new Map<string, (result: string) => void>();
 let currentTaskAborted = false;
 
-// Execute a DOM action on the active tab's content script
-async function executeDomAction(
-    action: string,
-    args: Record<string, unknown>
-): Promise<string> {
-    if (currentTaskAborted) {
-        throw new Error('Task was cancelled');
-    }
+// ─── DOM Action Execution ────────────────────────────────────
+
+async function executeDomAction(action: string, args: Record<string, any>): Promise<string> {
+    if (currentTaskAborted) throw new Error('Task cancelled');
 
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (!tab?.id) throw new Error('No active tab');
 
-    const requestId = `dom_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    // Ensure content script is loaded
+    await ensureContentScript(tab.id);
 
-    return new Promise<string>((resolve, reject) => {
-        const timeout = setTimeout(() => {
-            pendingDomActions.delete(requestId);
-            reject(new Error(`DOM action timed out: ${action}`));
-        }, 30000);
-
-        pendingDomActions.set(requestId, (result) => {
-            clearTimeout(timeout);
-            pendingDomActions.delete(requestId);
-            resolve(result);
-        });
-
-        chrome.tabs.sendMessage(tab.id!, {
+    try {
+        const response = await chrome.tabs.sendMessage(tab.id, {
             type: 'EXECUTE_DOM_ACTION',
-            requestId,
             action,
             args,
-        }).catch(err => {
-            clearTimeout(timeout);
-            pendingDomActions.delete(requestId);
-            reject(new Error(`Failed to send DOM action: ${err.message}`));
         });
-    });
+        return response?.result ?? 'Action completed (no data returned)';
+    } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        console.error(`[DoNothing] DOM "${action}" failed:`, msg);
+
+        // Auto-inject and retry if content script disconnected
+        if (msg.includes('Receiving end') || msg.includes('Could not establish')) {
+            await injectContentScript(tab.id);
+            const retry = await chrome.tabs.sendMessage(tab.id, {
+                type: 'EXECUTE_DOM_ACTION',
+                action,
+                args,
+            });
+            return retry?.result ?? 'Action completed after re-injection';
+        }
+        throw new Error(msg);
+    }
 }
 
-// Get current page context
-async function getPageContext(): Promise<PageContext | undefined> {
+async function ensureContentScript(tabId: number): Promise<void> {
+    try {
+        const resp = await chrome.tabs.sendMessage(tabId, { type: 'PING' });
+        if (resp?.alive) return;
+    } catch {
+        await injectContentScript(tabId);
+    }
+}
+
+async function injectContentScript(tabId: number): Promise<void> {
+    try {
+        await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
+        await new Promise(r => setTimeout(r, 300));
+        console.log('[DoNothing] Content script injected');
+    } catch (err) {
+        console.error('[DoNothing] Injection failed:', err);
+    }
+}
+
+// ─── Step 1: Read the fully rendered DOM ─────────────────────
+
+async function readPage(): Promise<PageContext | undefined> {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (!tab?.url || !tab?.title) return undefined;
 
-    // Try to get DOM snapshot from content script
     let snapshot: string | undefined;
-    try {
-        if (tab.id) {
-            const response = await chrome.tabs.sendMessage(tab.id, {
+
+    if (tab.id) {
+        try {
+            await ensureContentScript(tab.id);
+            const resp = await chrome.tabs.sendMessage(tab.id, {
                 type: 'EXECUTE_DOM_ACTION',
-                requestId: `snapshot_${Date.now()}`,
                 action: 'dom_snapshot',
                 args: { maxDepth: 4 },
             });
-            // Snapshot comes back via the pending actions mechanism
-            // For initial context, we just use URL and title
+            if (resp?.result) {
+                snapshot = resp.result;
+                console.log(`[DoNothing] DOM snapshot: ${snapshot!.length} chars`);
+            }
+        } catch (err) {
+            console.warn('[DoNothing] Snapshot failed:', err);
         }
-    } catch {
-        // Content script may not be loaded yet
     }
 
-    return {
-        url: tab.url,
-        title: tab.title,
-        snapshot,
-    };
+    return { url: tab.url, title: tab.title, snapshot };
 }
 
-// Broadcast message to side panel
-function notifySidePanel(message: unknown) {
-    chrome.runtime.sendMessage(message).catch(() => {
-        // Side panel might not be open
-    });
+// ─── Message Passing ─────────────────────────────────────────
+
+function notifySidePanel(msg: unknown) {
+    chrome.runtime.sendMessage(msg).catch(() => { });
 }
 
-// Handle messages from side panel and content script
-chrome.runtime.onMessage.addListener((message: MessageType & { type: string }, sender, sendResponse) => {
-    // Handle DOM action results from content script
-    if (message.type === 'DOM_ACTION_RESULT') {
-        const msg = message as { type: string; requestId: string; result: string };
-        const resolver = pendingDomActions.get(msg.requestId);
-        if (resolver) {
-            resolver(msg.result);
-        }
-        return;
-    }
-
-    // Handle async messages
-    handleMessage(message).then(sendResponse).catch(err => {
-        sendResponse({ error: err.message });
-    });
-
-    return true; // Keep channel open for async response
+chrome.runtime.onMessage.addListener((message: any, _sender, sendResponse) => {
+    handleMessage(message)
+        .then(sendResponse)
+        .catch(err => {
+            console.error('[DoNothing] Handler error:', err);
+            sendResponse({ error: err.message });
+        });
+    return true;
 });
 
-async function handleMessage(message: MessageType): Promise<unknown> {
+// ─── Message Handler ─────────────────────────────────────────
+
+async function handleMessage(message: any): Promise<unknown> {
     switch (message.type) {
+
+        // ═══════════════════════════════════════════════════════
+        // CORE: 5-step agent loop
+        // ═══════════════════════════════════════════════════════
         case 'CHAT_MESSAGE': {
             currentTaskAborted = false;
             const session = sessionManager.getActive();
-            const pageContext = await getPageContext();
 
-            // Update session with page info
-            if (pageContext) {
-                session.pageUrl = pageContext.url;
-                session.pageTitle = pageContext.title;
+            // STEP 1: Read DOM
+            notifySidePanel({ type: 'PIPELINE_STEP', step: 'page', status: 'start', detail: 'Reading page DOM...' });
+            const page = await readPage();
+            if (page) {
+                session.pageUrl = page.url;
+                session.pageTitle = page.title;
             }
+            notifySidePanel({
+                type: 'PIPELINE_STEP',
+                step: 'page',
+                status: 'done',
+                detail: page?.snapshot ? `DOM captured (${page.snapshot.length} chars)` : 'Page info only',
+            });
 
-            // Add user message
+            // Add user message to session
             const userMsg: ChatMessage = {
-                id: `msg_${Date.now()}_user`,
+                id: `msg_${Date.now()}_u`,
                 role: 'user',
                 content: message.content,
                 timestamp: new Date().toISOString(),
@@ -167,9 +163,9 @@ async function handleMessage(message: MessageType): Promise<unknown> {
             sessionManager.addMessage(session.id, userMsg);
 
             // Create assistant message placeholder
-            const assistantMsgId = `msg_${Date.now()}_assistant`;
+            const aId = `msg_${Date.now() + 1}_a`;
             const assistantMsg: ChatMessage = {
-                id: assistantMsgId,
+                id: aId,
                 role: 'assistant',
                 content: '',
                 timestamp: new Date().toISOString(),
@@ -178,67 +174,76 @@ async function handleMessage(message: MessageType): Promise<unknown> {
             };
             sessionManager.addMessage(session.id, assistantMsg);
 
-            // Notify side panel of streaming start
             notifySidePanel({
                 type: 'CHAT_UPDATE',
                 sessionId: session.id,
-                messageId: assistantMsgId,
+                messageId: aId,
                 status: 'streaming',
                 content: '',
             });
 
             try {
-                // Build context with skill if specified
+                // STEP 2: Build context (system prompt + user message with DOM)
+                notifySidePanel({ type: 'PIPELINE_STEP', step: 'context', status: 'start', detail: 'Building context...' });
+
                 let skillContext = '';
                 if (message.skillId) {
                     const skill = getSkillById(message.skillId);
-                    if (skill) {
-                        skillContext = `\n\n[Active Skill: ${skill.name}]\n${skill.systemPrompt}`;
-                    }
+                    if (skill) skillContext = `\n\n[Active Skill: ${skill.name}]\n${skill.systemPrompt}`;
                 }
 
-                const history = sessionManager.getHistory(session.id);
-                const contextMessages = buildMessages(
-                    history.slice(0, -1), // Exclude current message (already in history)
-                    message.content + skillContext,
-                    pageContext
-                );
+                const systemPrompt = buildSystemPrompt(page);
+                const userContent = buildUserMessage(message.content + skillContext, page);
+                const history = sessionManager.getHistory(session.id).slice(0, -2); // Exclude current pair
 
-                const response = await chat(
-                    contextMessages,
+                notifySidePanel({ type: 'PIPELINE_STEP', step: 'context', status: 'done', detail: `${history.length} prior messages${page?.snapshot ? ' + DOM' : ''}` });
+
+                // STEPS 3-4-5: Gemini decides actions → execute → loop
+                const response = await runAgent(
+                    systemPrompt,
+                    userContent,
+                    history,
                     executeDomAction,
-                    (chunk) => {
-                        // Stream update
-                        notifySidePanel({
-                            type: 'CHAT_UPDATE',
-                            sessionId: session.id,
-                            messageId: assistantMsgId,
-                            status: 'streaming',
-                            content: chunk,
-                        });
-                    },
-                    (toolName, toolArgs) => {
-                        // Tool call update
-                        notifySidePanel({
-                            type: 'TOOL_CALL',
-                            sessionId: session.id,
-                            messageId: assistantMsgId,
-                            toolName,
-                            toolArgs,
-                        });
+                    {
+                        onText: (text) => {
+                            notifySidePanel({
+                                type: 'CHAT_UPDATE',
+                                sessionId: session.id,
+                                messageId: aId,
+                                status: 'streaming',
+                                content: text,
+                            });
+                        },
+                        onToolCall: (name, args) => {
+                            notifySidePanel({
+                                type: 'TOOL_CALL',
+                                sessionId: session.id,
+                                messageId: aId,
+                                toolName: name,
+                                toolArgs: args,
+                                status: 'running',
+                            });
+                        },
+                        onToolResult: (name, result) => {
+                            notifySidePanel({
+                                type: 'TOOL_RESULT',
+                                sessionId: session.id,
+                                messageId: aId,
+                                toolName: name,
+                                result: result.slice(0, 200),
+                            });
+                        },
+                        onStep: (step, status, detail) => {
+                            notifySidePanel({ type: 'PIPELINE_STEP', step, status, detail });
+                        },
                     }
                 );
 
-                // Update assistant message with final response
-                sessionManager.updateMessage(session.id, assistantMsgId, {
-                    content: response,
-                    status: 'complete',
-                });
-
-                // Save session
+                // Save final response
+                sessionManager.updateMessage(session.id, aId, { content: response, status: 'complete' });
                 await sessionManager.save();
 
-                // Consolidate memory if needed
+                // Auto-consolidate memory
                 const settings = await getSettings();
                 if (settings.autoConsolidate && session.messages.length > 30) {
                     memoryStore.consolidate(
@@ -250,67 +255,41 @@ async function handleMessage(message: MessageType): Promise<unknown> {
                 notifySidePanel({
                     type: 'CHAT_UPDATE',
                     sessionId: session.id,
-                    messageId: assistantMsgId,
+                    messageId: aId,
                     status: 'complete',
                     content: response,
                 });
 
-                return { success: true, messageId: assistantMsgId, content: response };
+                return { success: true, messageId: aId, content: response };
+
             } catch (err) {
-                const errorMsg = err instanceof Error ? err.message : 'Unknown error';
-                sessionManager.updateMessage(session.id, assistantMsgId, {
-                    content: `Error: ${errorMsg}`,
-                    status: 'error',
-                });
+                const errMsg = err instanceof Error ? err.message : 'Unknown error';
+                console.error('[DoNothing] Agent error:', errMsg);
+
+                sessionManager.updateMessage(session.id, aId, { content: `Error: ${errMsg}`, status: 'error' });
                 await sessionManager.save();
 
-                notifySidePanel({
-                    type: 'CHAT_UPDATE',
-                    sessionId: session.id,
-                    messageId: assistantMsgId,
-                    status: 'error',
-                    content: `Error: ${errorMsg}`,
-                });
+                notifySidePanel({ type: 'CHAT_UPDATE', sessionId: session.id, messageId: aId, status: 'error', content: `Error: ${errMsg}` });
+                notifySidePanel({ type: 'PIPELINE_STEP', step: 'error', status: 'error', detail: errMsg });
 
-                return { success: false, error: errorMsg };
+                return { success: false, error: errMsg };
             }
         }
 
-        case 'GET_SESSIONS':
-            return { sessions: sessionManager.listSessions() };
+        // ═══════════════════════════════════════════════════════
+        // Session, Memory, Settings, Skills
+        // ═══════════════════════════════════════════════════════
+        case 'GET_SESSIONS': return { sessions: sessionManager.listSessions() };
+        case 'GET_ACTIVE_SESSION': return { session: sessionManager.getActive() };
+        case 'NEW_SESSION': return { session: await sessionManager.newSession() };
+        case 'DELETE_SESSION': { await sessionManager.deleteSession(message.sessionId); return { success: true }; }
 
-        case 'GET_ACTIVE_SESSION':
-            return { session: sessionManager.getActive() };
+        case 'GET_MEMORY': return { longTerm: memoryStore.getLongTerm(), history: memoryStore.getHistory(), stats: memoryStore.getStats() };
+        case 'UPDATE_MEMORY': { await memoryStore.setLongTerm(message.longTerm); return { success: true }; }
+        case 'CLEAR_MEMORY': { await memoryStore.clearAll(); return { success: true }; }
 
-        case 'NEW_SESSION': {
-            const newSession = await sessionManager.newSession();
-            return { session: newSession };
-        }
-
-        case 'DELETE_SESSION':
-            await sessionManager.deleteSession(message.sessionId);
-            return { success: true };
-
-        case 'GET_MEMORY':
-            return {
-                longTerm: memoryStore.getLongTerm(),
-                history: memoryStore.getHistory(),
-                stats: memoryStore.getStats(),
-            };
-
-        case 'UPDATE_MEMORY':
-            await memoryStore.setLongTerm(message.longTerm);
-            return { success: true };
-
-        case 'CLEAR_MEMORY':
-            await memoryStore.clearAll();
-            return { success: true };
-
-        case 'GET_SETTINGS':
-            return await getSettings();
-
-        case 'SAVE_SETTINGS':
-            return await saveSettings(message.settings);
+        case 'GET_SETTINGS': return await getSettings();
+        case 'SAVE_SETTINGS': return await saveSettings(message.settings);
 
         case 'GET_SKILLS': {
             const url = message.url || '';
@@ -320,11 +299,8 @@ async function handleMessage(message: MessageType): Promise<unknown> {
             };
         }
 
-        case 'CANCEL_TASK':
-            currentTaskAborted = true;
-            return { success: true };
+        case 'CANCEL_TASK': { currentTaskAborted = true; return { success: true }; }
 
-        default:
-            return { error: 'Unknown message type' };
+        default: return { error: 'Unknown message type' };
     }
 }

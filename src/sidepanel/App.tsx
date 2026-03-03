@@ -12,7 +12,7 @@ interface ChatMessage {
     content: string;
     timestamp: string;
     status?: 'pending' | 'streaming' | 'complete' | 'error';
-    toolCalls?: Array<{ name: string; args: Record<string, unknown>; status: string }>;
+    toolCalls?: Array<{ name: string; args: Record<string, unknown>; status: string; result?: string }>;
 }
 
 interface Session {
@@ -24,63 +24,117 @@ interface Session {
     pageTitle?: string;
 }
 
+export interface PipelineStep {
+    id: string;
+    step: string;
+    status: 'start' | 'done' | 'error';
+    detail?: string;
+    timestamp: number;
+}
+
 export function App() {
     const [activeTab, setActiveTab] = useState<Tab>('chat');
     const [session, setSession] = useState<Session | null>(null);
     const [isProcessing, setIsProcessing] = useState(false);
     const [hasApiKey, setHasApiKey] = useState(false);
     const [currentUrl, setCurrentUrl] = useState('');
+    const [pipelineSteps, setPipelineSteps] = useState<PipelineStep[]>([]);
 
-    // Load initial state
     useEffect(() => {
         loadSession();
         checkApiKey();
         getCurrentUrl();
     }, []);
 
-    // Listen for updates from background
+    // Listen for ALL updates from background
     useEffect(() => {
         const listener = (message: any) => {
-            if (message.type === 'CHAT_UPDATE') {
-                setSession(prev => {
-                    if (!prev || prev.id !== message.sessionId) return prev;
-                    const updated = { ...prev };
-                    updated.messages = updated.messages.map(m => {
-                        if (m.id === message.messageId) {
-                            return {
-                                ...m,
-                                content: message.content || m.content,
-                                status: message.status,
-                            };
-                        }
-                        return m;
+            switch (message.type) {
+                case 'CHAT_UPDATE': {
+                    setSession(prev => {
+                        if (!prev) return prev;
+                        const updated = { ...prev };
+                        updated.messages = updated.messages.map(m => {
+                            if (m.id === message.messageId) {
+                                return {
+                                    ...m,
+                                    content: message.content ?? m.content,
+                                    status: message.status,
+                                };
+                            }
+                            return m;
+                        });
+                        return updated;
                     });
-                    return updated;
-                });
-
-                if (message.status === 'complete' || message.status === 'error') {
-                    setIsProcessing(false);
+                    if (message.status === 'complete' || message.status === 'error') {
+                        setIsProcessing(false);
+                        // Clear pipeline after a short delay so user can see final state
+                        setTimeout(() => setPipelineSteps([]), 2000);
+                    }
+                    break;
                 }
-            }
 
-            if (message.type === 'TOOL_CALL') {
-                setSession(prev => {
-                    if (!prev || prev.id !== message.sessionId) return prev;
-                    const updated = { ...prev };
-                    updated.messages = updated.messages.map(m => {
-                        if (m.id === message.messageId) {
-                            const toolCalls = [...(m.toolCalls || [])];
-                            toolCalls.push({
-                                name: message.toolName,
-                                args: message.toolArgs,
-                                status: 'running',
-                            });
-                            return { ...m, toolCalls };
-                        }
-                        return m;
+                case 'TOOL_CALL': {
+                    setSession(prev => {
+                        if (!prev) return prev;
+                        const updated = { ...prev };
+                        updated.messages = updated.messages.map(m => {
+                            if (m.id === message.messageId) {
+                                const toolCalls = [...(m.toolCalls || [])];
+                                toolCalls.push({
+                                    name: message.toolName,
+                                    args: message.toolArgs,
+                                    status: 'running',
+                                });
+                                return { ...m, toolCalls };
+                            }
+                            return m;
+                        });
+                        return updated;
                     });
-                    return updated;
-                });
+                    break;
+                }
+
+                case 'TOOL_RESULT': {
+                    setSession(prev => {
+                        if (!prev) return prev;
+                        const updated = { ...prev };
+                        updated.messages = updated.messages.map(m => {
+                            if (m.id === message.messageId) {
+                                const toolCalls = (m.toolCalls || []).map(tc =>
+                                    tc.name === message.toolName && tc.status === 'running'
+                                        ? { ...tc, status: 'done', result: message.result }
+                                        : tc
+                                );
+                                return { ...m, toolCalls };
+                            }
+                            return m;
+                        });
+                        return updated;
+                    });
+                    break;
+                }
+
+                case 'PIPELINE_STEP': {
+                    setPipelineSteps(prev => {
+                        // Update existing step or add new one
+                        const existing = prev.findIndex(s => s.step === message.step);
+                        const step: PipelineStep = {
+                            id: `${message.step}_${Date.now()}`,
+                            step: message.step,
+                            status: message.status,
+                            detail: message.detail,
+                            timestamp: Date.now(),
+                        };
+                        if (existing >= 0) {
+                            const updated = [...prev];
+                            updated[existing] = step;
+                            return updated;
+                        }
+                        return [...prev, step];
+                    });
+                    break;
+                }
             }
         };
 
@@ -121,8 +175,8 @@ export function App() {
         if (!content.trim() || isProcessing) return;
 
         setIsProcessing(true);
+        setPipelineSteps([]); // Reset pipeline
 
-        // Add user message immediately to UI
         const userMsg: ChatMessage = {
             id: `msg_${Date.now()}_user`,
             role: 'user',
@@ -163,6 +217,7 @@ export function App() {
             });
         } catch (err) {
             setIsProcessing(false);
+            setPipelineSteps([]);
             setSession(prev => {
                 if (!prev) return prev;
                 return {
@@ -192,6 +247,7 @@ export function App() {
         try {
             await chrome.runtime.sendMessage({ type: 'CANCEL_TASK' });
             setIsProcessing(false);
+            setPipelineSteps([]);
         } catch (err) {
             console.error('Failed to cancel task:', err);
         }
@@ -244,6 +300,7 @@ export function App() {
                         isProcessing={isProcessing}
                         onCancel={handleCancelTask}
                         hasApiKey={hasApiKey}
+                        pipelineSteps={pipelineSteps}
                     />
                 )}
                 {activeTab === 'skills' && (

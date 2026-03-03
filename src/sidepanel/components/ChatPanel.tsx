@@ -1,4 +1,5 @@
 import React, { useRef, useEffect, useState } from 'react';
+import type { PipelineStep } from '../App';
 
 interface ChatMessage {
     id: string;
@@ -6,7 +7,7 @@ interface ChatMessage {
     content: string;
     timestamp: string;
     status?: 'pending' | 'streaming' | 'complete' | 'error';
-    toolCalls?: Array<{ name: string; args: Record<string, unknown>; status: string }>;
+    toolCalls?: Array<{ name: string; args: Record<string, unknown>; status: string; result?: string }>;
 }
 
 interface ChatPanelProps {
@@ -15,6 +16,7 @@ interface ChatPanelProps {
     isProcessing: boolean;
     onCancel: () => void;
     hasApiKey: boolean;
+    pipelineSteps: PipelineStep[];
 }
 
 const QUICK_ACTIONS = [
@@ -24,17 +26,25 @@ const QUICK_ACTIONS = [
     '✉️ Find emails',
 ];
 
-export function ChatPanel({ messages, onSendMessage, isProcessing, onCancel, hasApiKey }: ChatPanelProps) {
+const STEP_LABELS: Record<string, { icon: string; label: string }> = {
+    page: { icon: '🌐', label: 'Page Context' },
+    context: { icon: '🧠', label: 'Building Context' },
+    init: { icon: '🔌', label: 'API Connection' },
+    llm: { icon: '🤖', label: 'Gemini AI' },
+    action: { icon: '⚡', label: 'DOM Action' },
+    complete: { icon: '✅', label: 'Complete' },
+    error: { icon: '❌', label: 'Error' },
+};
+
+export function ChatPanel({ messages, onSendMessage, isProcessing, onCancel, hasApiKey, pipelineSteps }: ChatPanelProps) {
     const [input, setInput] = useState('');
     const messagesEndRef = useRef<HTMLDivElement>(null);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-    // Auto-scroll to bottom
     useEffect(() => {
         messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }, [messages]);
+    }, [messages, pipelineSteps]);
 
-    // Auto-resize textarea
     useEffect(() => {
         if (textareaRef.current) {
             textareaRef.current.style.height = 'auto';
@@ -57,7 +67,7 @@ export function ChatPanel({ messages, onSendMessage, isProcessing, onCancel, has
     }
 
     function handleQuickAction(action: string) {
-        const text = action.replace(/^[^\s]+\s/, ''); // Remove emoji prefix
+        const text = action.replace(/^[^\s]+\s/, '');
         onSendMessage(text);
     }
 
@@ -76,12 +86,40 @@ export function ChatPanel({ messages, onSendMessage, isProcessing, onCancel, has
                 {toolCalls.map((tc, i) => {
                     const label = tc.name.replace('dom_', '').replace('_', ' ');
                     return (
-                        <span key={i} className={`tool-chip ${tc.status === 'running' ? 'running' : ''}`}>
+                        <div key={i} className={`tool-chip ${tc.status === 'running' ? 'running' : ''}`}>
                             <span className="tool-dot" />
-                            {label}
-                        </span>
+                            <span>{label}</span>
+                            {tc.result && <span className="tool-result"> — {tc.result.slice(0, 50)}</span>}
+                        </div>
                     );
                 })}
+            </div>
+        );
+    }
+
+    function renderPipeline() {
+        if (pipelineSteps.length === 0) return null;
+
+        return (
+            <div className="pipeline-tracker">
+                <div className="pipeline-header">
+                    <span className="pipeline-title">⚙️ Pipeline</span>
+                    <span className="pipeline-spinner" />
+                </div>
+                <div className="pipeline-steps">
+                    {pipelineSteps.map((ps, i) => {
+                        const meta = STEP_LABELS[ps.step] || { icon: '🔄', label: ps.step };
+                        return (
+                            <div key={`${ps.step}_${i}`} className={`pipeline-step pipeline-step-${ps.status}`}>
+                                <span className="pipeline-step-icon">
+                                    {ps.status === 'start' ? '⏳' : ps.status === 'done' ? '✅' : '❌'}
+                                </span>
+                                <span className="pipeline-step-label">{meta.label}</span>
+                                {ps.detail && <span className="pipeline-step-detail">{ps.detail}</span>}
+                            </div>
+                        );
+                    })}
+                </div>
             </div>
         );
     }
@@ -100,11 +138,7 @@ export function ChatPanel({ messages, onSendMessage, isProcessing, onCancel, has
                     {hasApiKey ? (
                         <div className="quick-actions">
                             {QUICK_ACTIONS.map((action, i) => (
-                                <button
-                                    key={i}
-                                    className="quick-action"
-                                    onClick={() => handleQuickAction(action)}
-                                >
+                                <button key={i} className="quick-action" onClick={() => handleQuickAction(action)}>
                                     {action}
                                 </button>
                             ))}
@@ -128,11 +162,7 @@ export function ChatPanel({ messages, onSendMessage, isProcessing, onCancel, has
                             disabled={!hasApiKey}
                             rows={1}
                         />
-                        <button
-                            type="submit"
-                            className="send-btn"
-                            disabled={!input.trim() || isProcessing || !hasApiKey}
-                        >
+                        <button type="submit" className="send-btn" disabled={!input.trim() || isProcessing || !hasApiKey}>
                             ➤
                         </button>
                     </form>
@@ -165,11 +195,15 @@ export function ChatPanel({ messages, onSendMessage, isProcessing, onCancel, has
                             {renderToolCalls(msg.toolCalls)}
                             <span className="message-meta">
                                 {formatTime(msg.timestamp)}
-                                {msg.status === 'streaming' && ' · Thinking...'}
+                                {msg.status === 'streaming' && msg.content && ' · Streaming...'}
                             </span>
                         </div>
                     </div>
                 ))}
+
+                {/* Real-time pipeline tracker */}
+                {isProcessing && renderPipeline()}
+
                 <div ref={messagesEndRef} />
             </div>
 
@@ -186,20 +220,11 @@ export function ChatPanel({ messages, onSendMessage, isProcessing, onCancel, has
                         rows={1}
                     />
                     {isProcessing ? (
-                        <button
-                            type="button"
-                            className="send-btn cancel-btn"
-                            onClick={onCancel}
-                            title="Cancel"
-                        >
+                        <button type="button" className="send-btn cancel-btn" onClick={onCancel} title="Cancel">
                             ■
                         </button>
                     ) : (
-                        <button
-                            type="submit"
-                            className="send-btn"
-                            disabled={!input.trim() || !hasApiKey}
-                        >
+                        <button type="submit" className="send-btn" disabled={!input.trim() || !hasApiKey}>
                             ➤
                         </button>
                     )}
@@ -209,29 +234,19 @@ export function ChatPanel({ messages, onSendMessage, isProcessing, onCancel, has
     );
 }
 
-// Simple markdown-to-HTML formatter
 function formatMarkdown(text: string): string {
     return text
-        // Code blocks
         .replace(/```(\w+)?\n([\s\S]*?)```/g, '<pre><code>$2</code></pre>')
-        // Inline code
         .replace(/`([^`]+)`/g, '<code>$1</code>')
-        // Bold
         .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-        // Italic
         .replace(/\*(.+?)\*/g, '<em>$1</em>')
-        // Bullets
         .replace(/^- (.+)$/gm, '<li>$1</li>')
         .replace(/(<li>.*<\/li>)/s, '<ul>$1</ul>')
-        // Numbered lists
         .replace(/^\d+\. (.+)$/gm, '<li>$1</li>')
-        // Headers
         .replace(/^### (.+)$/gm, '<strong style="font-size:14px">$1</strong><br/>')
         .replace(/^## (.+)$/gm, '<strong style="font-size:15px">$1</strong><br/>')
         .replace(/^# (.+)$/gm, '<strong style="font-size:16px">$1</strong><br/>')
-        // Links
         .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" style="color:var(--accent)">$1</a>')
-        // Paragraphs
         .replace(/\n\n/g, '</p><p>')
         .replace(/\n/g, '<br/>')
         .replace(/^(.*)$/, '<p>$1</p>');
