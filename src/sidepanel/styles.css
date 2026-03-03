@@ -1105,7 +1105,7 @@ button {
     flex-shrink: 0;
     border-radius: var(--radius-md);
     border: 1px solid transparent;
-    background-color: transparent;
+    background-color: var(--bg-surface);
     display: flex;
     align-items: center;
     justify-content: center;
