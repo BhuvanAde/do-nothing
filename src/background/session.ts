@@ -32,6 +32,7 @@ const ACTIVE_SESSION_KEY = 'donothing_active_session';
 export class SessionManager {
     private sessions: Map<string, Session> = new Map();
     private activeSessionId: string | null = null;
+    private saveTimer: ReturnType<typeof setTimeout> | null = null;
 
     async load(): Promise<void> {
         const result = await chrome.storage.local.get([SESSIONS_KEY, ACTIVE_SESSION_KEY]);
@@ -50,6 +51,14 @@ export class SessionManager {
         });
     }
 
+    // Debounced auto-save — writes to storage 500ms after last mutation
+    private autoSave(): void {
+        if (this.saveTimer) clearTimeout(this.saveTimer);
+        this.saveTimer = setTimeout(() => {
+            this.save().catch(err => console.error('[DoNothing] Auto-save failed:', err));
+        }, 500);
+    }
+
     getOrCreate(id?: string): Session {
         if (id && this.sessions.has(id)) {
             return this.sessions.get(id)!;
@@ -64,6 +73,7 @@ export class SessionManager {
         };
         this.sessions.set(newId, session);
         this.activeSessionId = newId;
+        this.autoSave();
         return session;
     }
 
@@ -76,6 +86,7 @@ export class SessionManager {
 
     setActive(id: string): void {
         this.activeSessionId = id;
+        this.autoSave();
     }
 
     addMessage(sessionId: string, message: ChatMessage): void {
@@ -83,6 +94,7 @@ export class SessionManager {
         if (session) {
             session.messages.push(message);
             session.updatedAt = new Date().toISOString();
+            this.autoSave();
         }
     }
 
@@ -93,6 +105,7 @@ export class SessionManager {
             if (msg) {
                 Object.assign(msg, updates);
                 session.updatedAt = new Date().toISOString();
+                this.autoSave();
             }
         }
     }

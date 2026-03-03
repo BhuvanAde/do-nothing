@@ -203,7 +203,7 @@ function getSnapshot(root: Element = document.body, maxDepth = 5, currentDepth =
 
     // Recurse into children
     const children = Array.from(root.children);
-    const maxChildren = 40;
+    const maxChildren = 60;
     for (const child of children.slice(0, maxChildren)) {
         const childStr = getSnapshot(child, maxDepth, currentDepth + 1);
         if (childStr) result += childStr;
@@ -337,7 +337,7 @@ async function handleDomAction(
             const selectorArg = args.selector as string | undefined;
             const root = selectorArg ? (document.querySelector(selectorArg) || document.body) : document.body;
             const snapshot = getSnapshot(root as Element, maxDepth);
-            const maxLen = 15000;
+            const maxLen = 30000;
             const truncated = snapshot.length > maxLen
                 ? snapshot.slice(0, maxLen) + '\n... (truncated)'
                 : snapshot;

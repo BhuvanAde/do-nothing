@@ -143,7 +143,7 @@ const DOM_FUNCTIONS: FunctionDeclaration[] = [
         parameters: {
             type: SchemaType.OBJECT,
             properties: {
-                maxDepth: { type: SchemaType.NUMBER, description: 'DOM tree depth (default 5)' },
+                maxDepth: { type: SchemaType.NUMBER, description: 'DOM tree depth (default 6)' },
             },
         },
     },
@@ -216,9 +216,11 @@ export async function runAgent(
 
     let result = await chat.sendMessage(userMessage);
     let response = result.response;
-    let finalText = '';
+    let accumulatedText = '';
     let round = 0;
-    const maxRounds = 25;
+    const maxRounds = 10;
+    let consecutiveErrors = 0;
+    const maxConsecutiveErrors = 3;
 
     // Step 3-5: Agent loop — execute function calls until we get a text response
     while (round < maxRounds) {
@@ -244,10 +246,13 @@ export async function runAgent(
             }
         }
 
-        // If there's text, send it to the UI immediately
+        // If there's text, append and send to the UI
         if (textParts.length > 0) {
-            finalText = textParts.join('');
-            callbacks.onText(finalText);
+            const thisRoundText = textParts.join('').trim();
+            if (thisRoundText) {
+                accumulatedText += (accumulatedText ? '\n\n' : '') + thisRoundText;
+                callbacks.onText(accumulatedText);
+            }
         }
 
         callbacks.onStep('llm', 'done',
@@ -258,6 +263,15 @@ export async function runAgent(
 
         // No function calls = we're done
         if (functionCalls.length === 0) {
+            break;
+        }
+
+        // Too many consecutive errors = bail out
+        if (consecutiveErrors >= maxConsecutiveErrors) {
+            const errMsg = `\n\n⚠️ Stopped after ${maxConsecutiveErrors} consecutive failed actions. The page structure may not support this task, or the selectors couldn't match. Try rephrasing or navigating to the correct page.`;
+            accumulatedText = (accumulatedText || '') + errMsg;
+            callbacks.onText(accumulatedText);
+            callbacks.onStep('error', 'error', 'Too many failures');
             break;
         }
 
@@ -288,9 +302,11 @@ export async function runAgent(
                     }
                 }
                 callbacks.onStep('action', 'done', actionResult.slice(0, 100));
+                consecutiveErrors = 0; // Reset on success
             } catch (err) {
                 actionResult = `Error: ${err instanceof Error ? err.message : String(err)}`;
                 callbacks.onStep('action', 'error', actionResult.slice(0, 100));
+                consecutiveErrors++;
             }
 
             callbacks.onToolResult(name, actionResult);
@@ -308,33 +324,30 @@ export async function runAgent(
 
         result = await chat.sendMessage(functionResponses as any as Part[]);
         response = result.response;
-
-        // Clear text for next round
-        finalText = '';
     }
 
-    // Extract final text if not already set
-    if (!finalText) {
+    // Extract final text if not already set across rounds
+    if (!accumulatedText) {
         const candidate = response.candidates?.[0];
         if (candidate?.content?.parts) {
-            finalText = candidate.content.parts
+            accumulatedText = candidate.content.parts
                 .filter((p: Part) => 'text' in p && p.text)
                 .map((p: any) => p.text)
                 .join('');
         }
     }
 
-    if (!finalText && round >= maxRounds) {
-        finalText = `Reached max rounds (${maxRounds}). Task may be incomplete.`;
+    if (!accumulatedText && round >= maxRounds) {
+        accumulatedText = `Reached max rounds (${maxRounds}). Task may be incomplete.`;
     }
 
-    if (!finalText) {
-        finalText = 'I was unable to generate a response. Please try again.';
+    if (!accumulatedText) {
+        accumulatedText = 'I was unable to generate a response. Please try again.';
     }
 
-    callbacks.onText(finalText);
+    callbacks.onText(accumulatedText);
     callbacks.onStep('complete', 'done', 'Done');
-    return finalText;
+    return accumulatedText;
 }
 
 export async function simpleGenerate(prompt: string): Promise<string> {

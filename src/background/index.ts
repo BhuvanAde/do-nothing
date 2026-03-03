@@ -29,17 +29,14 @@ let currentTaskAborted = false;
 
 // ─── DOM Action Execution ────────────────────────────────────
 
-async function executeDomAction(action: string, args: Record<string, any>): Promise<string> {
+async function executeDomAction(tabId: number, action: string, args: Record<string, any>): Promise<string> {
     if (currentTaskAborted) throw new Error('Task cancelled');
 
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (!tab?.id) throw new Error('No active tab');
-
     // Ensure content script is loaded
-    await ensureContentScript(tab.id);
+    await ensureContentScript(tabId);
 
     try {
-        const response = await chrome.tabs.sendMessage(tab.id, {
+        const response = await chrome.tabs.sendMessage(tabId, {
             type: 'EXECUTE_DOM_ACTION',
             action,
             args,
@@ -51,8 +48,8 @@ async function executeDomAction(action: string, args: Record<string, any>): Prom
 
         // Auto-inject and retry if content script disconnected
         if (msg.includes('Receiving end') || msg.includes('Could not establish')) {
-            await injectContentScript(tab.id);
-            const retry = await chrome.tabs.sendMessage(tab.id, {
+            await injectContentScript(tabId);
+            const retry = await chrome.tabs.sendMessage(tabId, {
                 type: 'EXECUTE_DOM_ACTION',
                 action,
                 args,
@@ -84,27 +81,25 @@ async function injectContentScript(tabId: number): Promise<void> {
 
 // ─── Step 1: Read the fully rendered DOM ─────────────────────
 
-async function readPage(): Promise<PageContext | undefined> {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+async function readPage(tabId: number): Promise<PageContext | undefined> {
+    const tab = await chrome.tabs.get(tabId);
     if (!tab?.url || !tab?.title) return undefined;
 
     let snapshot: string | undefined;
 
-    if (tab.id) {
-        try {
-            await ensureContentScript(tab.id);
-            const resp = await chrome.tabs.sendMessage(tab.id, {
-                type: 'EXECUTE_DOM_ACTION',
-                action: 'dom_snapshot',
-                args: { maxDepth: 4 },
-            });
-            if (resp?.result) {
-                snapshot = resp.result;
-                console.log(`[DoNothing] DOM snapshot: ${snapshot!.length} chars`);
-            }
-        } catch (err) {
-            console.warn('[DoNothing] Snapshot failed:', err);
+    try {
+        await ensureContentScript(tabId);
+        const resp = await chrome.tabs.sendMessage(tabId, {
+            type: 'EXECUTE_DOM_ACTION',
+            action: 'dom_snapshot',
+            args: { maxDepth: 6 },
+        });
+        if (resp?.result) {
+            snapshot = resp.result;
+            console.log(`[DoNothing] DOM snapshot: ${snapshot!.length} chars`);
         }
+    } catch (err) {
+        console.warn('[DoNothing] Snapshot failed:', err);
     }
 
     return { url: tab.url, title: tab.title, snapshot };
@@ -138,9 +133,16 @@ async function handleMessage(message: any): Promise<unknown> {
             currentTaskAborted = false;
             const session = sessionManager.getActive();
 
+            // Pin task to the currently active tab right now
+            const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+            if (!activeTab?.id) {
+                return { success: false, error: 'No active tab found to start task.' };
+            }
+            const targetTabId = activeTab.id;
+
             // STEP 1: Read DOM
             notifySidePanel({ type: 'PIPELINE_STEP', step: 'page', status: 'start', detail: 'Reading page DOM...' });
-            const page = await readPage();
+            const page = await readPage(targetTabId);
             if (page) {
                 session.pageUrl = page.url;
                 session.pageTitle = page.title;
@@ -154,7 +156,7 @@ async function handleMessage(message: any): Promise<unknown> {
 
             // Add user message to session
             const userMsg: ChatMessage = {
-                id: `msg_${Date.now()}_u`,
+                id: message.userMessageId || `msg_${Date.now()}_u`,
                 role: 'user',
                 content: message.content,
                 timestamp: new Date().toISOString(),
@@ -163,7 +165,7 @@ async function handleMessage(message: any): Promise<unknown> {
             sessionManager.addMessage(session.id, userMsg);
 
             // Create assistant message placeholder
-            const aId = `msg_${Date.now() + 1}_a`;
+            const aId = message.assistantMessageId || `msg_${Date.now() + 1}_a`;
             const assistantMsg: ChatMessage = {
                 id: aId,
                 role: 'assistant',
@@ -203,7 +205,7 @@ async function handleMessage(message: any): Promise<unknown> {
                     systemPrompt,
                     userContent,
                     history,
-                    executeDomAction,
+                    (action, args) => executeDomAction(targetTabId, action, args),
                     {
                         onText: (text) => {
                             notifySidePanel({

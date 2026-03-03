@@ -16,6 +16,7 @@ interface ChatPanelProps {
     isProcessing: boolean;
     onCancel: () => void;
     hasApiKey: boolean;
+    onRetry: () => void;
     pipelineSteps: PipelineStep[];
 }
 
@@ -36,7 +37,7 @@ const STEP_LABELS: Record<string, { icon: string; label: string }> = {
     error: { icon: '❌', label: 'Error' },
 };
 
-export function ChatPanel({ messages, onSendMessage, isProcessing, onCancel, hasApiKey, pipelineSteps }: ChatPanelProps) {
+export function ChatPanel({ messages, onSendMessage, isProcessing, onCancel, hasApiKey, pipelineSteps, onRetry }: ChatPanelProps) {
     const [input, setInput] = useState('');
     const messagesEndRef = useRef<HTMLDivElement>(null);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -190,6 +191,11 @@ export function ChatPanel({ messages, onSendMessage, isProcessing, onCancel, has
                                 )}
                                 {msg.content && (
                                     <div dangerouslySetInnerHTML={{ __html: formatMarkdown(msg.content) }} />
+                                )}
+                                {msg.status === 'error' && (
+                                    <button className="retry-btn" onClick={onRetry} disabled={isProcessing}>
+                                        🔄 Retry
+                                    </button>
                                 )}
                             </div>
                             {renderToolCalls(msg.toolCalls)}

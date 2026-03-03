@@ -214,6 +214,8 @@ export function App() {
                 type: 'CHAT_MESSAGE',
                 content: content.trim(),
                 skillId,
+                userMessageId: userMsg.id,
+                assistantMessageId: assistantMsg.id,
             });
         } catch (err) {
             setIsProcessing(false);
@@ -258,6 +260,17 @@ export function App() {
         handleSendMessage(prompt, skillId);
     }, [handleSendMessage]);
 
+    const handleRetry = useCallback(() => {
+        // Find last user message and resend
+        const msgs = session?.messages || [];
+        for (let i = msgs.length - 1; i >= 0; i--) {
+            if (msgs[i].role === 'user') {
+                handleSendMessage(msgs[i].content);
+                return;
+            }
+        }
+    }, [session, handleSendMessage]);
+
     const tabs: Array<{ id: Tab; icon: string; label: string }> = [
         { id: 'chat', icon: '💬', label: 'Chat' },
         { id: 'skills', icon: '⚡', label: 'Skills' },
@@ -301,6 +314,7 @@ export function App() {
                         onCancel={handleCancelTask}
                         hasApiKey={hasApiKey}
                         pipelineSteps={pipelineSteps}
+                        onRetry={handleRetry}
                     />
                 )}
                 {activeTab === 'skills' && (
