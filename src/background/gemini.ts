@@ -356,6 +356,9 @@ export async function runAgent(
     let consecutiveErrors = 0;
     const maxConsecutiveErrors = 3;
     const actionLog: ExecutedAction[] = [];
+    let repeatedNoChangeCount = 0;
+    let lastNoChangeSignature = '';
+    let endedDueToNoProgress = false;
 
     // Step 3-5: Agent loop — execute function calls until we get a text response
     while (round < maxRounds) {
@@ -430,6 +433,26 @@ export async function runAgent(
                 consecutiveErrors++;
             }
 
+            const noDomProgress = /\[DOM changed:\s*no\]/i.test(actionResult);
+            const actionSignature = `${name}:${safeStringify(args)}`;
+            if (noDomProgress) {
+                if (actionSignature === lastNoChangeSignature) {
+                    repeatedNoChangeCount++;
+                } else {
+                    repeatedNoChangeCount = 1;
+                    lastNoChangeSignature = actionSignature;
+                }
+
+                if (repeatedNoChangeCount >= 3) {
+                    endedDueToNoProgress = true;
+                    callbacks.onStep('error', 'error', `Stopped repeated no-op action: ${name}`);
+                    break;
+                }
+            } else {
+                repeatedNoChangeCount = 0;
+                lastNoChangeSignature = '';
+            }
+
             actionLog.push({
                 round,
                 name,
@@ -446,6 +469,10 @@ export async function runAgent(
                     response: { result: actionResult },
                 },
             });
+        }
+
+        if (endedDueToNoProgress) {
+            break;
         }
 
         // Send function responses back to Gemini (ChatSession handles the format)
@@ -465,7 +492,9 @@ export async function runAgent(
     }
 
     const finalParsed = extractResponseParts(response);
-    const shouldForceFinal = round >= maxRounds && (finalParsed.functionCalls.length > 0 || !accumulatedText);
+    const shouldForceFinal =
+        endedDueToNoProgress ||
+        (round >= maxRounds && (finalParsed.functionCalls.length > 0 || !accumulatedText));
 
     if (shouldForceFinal) {
         callbacks.onStep('llm', 'start', `Reached ${maxRounds} rounds. Forcing final synopsis...`);

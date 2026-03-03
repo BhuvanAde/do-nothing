@@ -27,9 +27,25 @@ init();
 
 let currentTaskAborted = false;
 
+interface DomStatePayload {
+    hash: string;
+    url: string;
+    title: string;
+    scrollY: number;
+    scrollHeight: number;
+    interactiveCount: number;
+}
+
+interface DomCacheEntry {
+    state?: DomStatePayload;
+    snapshot?: string;
+}
+
+const domCacheByTab = new Map<number, DomCacheEntry>();
+
 // ─── DOM Action Execution ────────────────────────────────────
 
-async function executeDomAction(tabId: number, action: string, args: Record<string, any>): Promise<string> {
+async function sendDomAction(tabId: number, action: string, args: Record<string, any>): Promise<string> {
     if (currentTaskAborted) throw new Error('Task cancelled');
 
     // Ensure content script is loaded
@@ -60,6 +76,81 @@ async function executeDomAction(tabId: number, action: string, args: Record<stri
     }
 }
 
+async function readDomState(tabId: number): Promise<DomStatePayload | undefined> {
+    try {
+        const raw = await sendDomAction(tabId, 'dom_state', {});
+        const parsed = JSON.parse(raw) as DomStatePayload;
+        if (!parsed?.hash) return undefined;
+        return parsed;
+    } catch (err) {
+        console.warn('[DoNothing] Failed to read DOM state:', err);
+        return undefined;
+    }
+}
+
+async function readDomSnapshot(tabId: number, maxDepth = 6): Promise<string | undefined> {
+    try {
+        const snapshot = await sendDomAction(tabId, 'dom_snapshot', { maxDepth });
+        return snapshot || undefined;
+    } catch (err) {
+        console.warn('[DoNothing] Failed to read DOM snapshot:', err);
+        return undefined;
+    }
+}
+
+async function executeDomAction(tabId: number, action: string, args: Record<string, any>): Promise<string> {
+    const isMutationCandidate = ['dom_click', 'dom_type', 'dom_scroll', 'dom_wait'].includes(action);
+    const previousCache = domCacheByTab.get(tabId) || {};
+    const beforeState = isMutationCandidate ? (previousCache.state || await readDomState(tabId)) : previousCache.state;
+
+    const result = await sendDomAction(tabId, action, args);
+
+    if (action === 'dom_snapshot') {
+        const nextState = await readDomState(tabId);
+        domCacheByTab.set(tabId, { state: nextState, snapshot: result });
+        return result;
+    }
+
+    if (!isMutationCandidate) {
+        return result;
+    }
+
+    await new Promise(r => setTimeout(r, 250));
+    const afterState = await readDomState(tabId);
+
+    if (!afterState) {
+        return `${result}\n[DOM changed: unknown]`;
+    }
+
+    const changed = !beforeState || beforeState.hash !== afterState.hash;
+    const cacheEntry: DomCacheEntry = { ...previousCache, state: afterState };
+
+    if (!changed) {
+        domCacheByTab.set(tabId, cacheEntry);
+        return `${result}\n[DOM changed: no]`;
+    }
+
+    const snapshot = await readDomSnapshot(tabId, 6);
+    if (snapshot) {
+        cacheEntry.snapshot = snapshot;
+    }
+    domCacheByTab.set(tabId, cacheEntry);
+
+    if (!snapshot) {
+        return `${result}\n[DOM changed: yes, hash ${beforeState?.hash?.slice(0, 8) || 'none'} -> ${afterState.hash.slice(0, 8)}]`;
+    }
+
+    const maxSnapshotLen = 6000;
+    const trimmed = snapshot.length > maxSnapshotLen
+        ? `${snapshot.slice(0, maxSnapshotLen)}\n... (truncated refresh)`
+        : snapshot;
+
+    return `${result}
+[DOM changed: yes, hash ${beforeState?.hash?.slice(0, 8) || 'none'} -> ${afterState.hash.slice(0, 8)}]
+[DOM snapshot refresh]
+${trimmed}`;
+}
+
 async function ensureContentScript(tabId: number): Promise<void> {
     try {
         const resp = await chrome.tabs.sendMessage(tabId, { type: 'PING' });
@@ -88,14 +179,10 @@ async function readPage(tabId: number): Promise<PageContext | undefined> {
     let snapshot: string | undefined;
 
     try {
-        await ensureContentScript(tabId);
-        const resp = await chrome.tabs.sendMessage(tabId, {
-            type: 'EXECUTE_DOM_ACTION',
-            action: 'dom_snapshot',
-            args: { maxDepth: 6 },
-        });
-        if (resp?.result) {
-            snapshot = resp.result;
+        snapshot = await readDomSnapshot(tabId, 6);
+        const state = await readDomState(tabId);
+        domCacheByTab.set(tabId, { snapshot, state });
+        if (snapshot) {
             console.log(`[DoNothing] DOM snapshot: ${snapshot!.length} chars`);
         }
     } catch (err) {

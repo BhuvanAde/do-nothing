@@ -22,49 +22,115 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
 });
 
+function normalizeTextForMatch(value?: string | null): string {
+    return (value || '').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+function isVisibleForMatch(el: Element): boolean {
+    const htmlEl = el as HTMLElement;
+    if (htmlEl.hidden || htmlEl.getAttribute('aria-hidden') === 'true') return false;
+    try {
+        const style = window.getComputedStyle(el);
+        if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
+            return false;
+        }
+    } catch { /* ignore */ }
+    return true;
+}
+
+function isInteractable(el: Element): boolean {
+    const htmlEl = el as HTMLElement;
+    const tag = el.tagName.toLowerCase();
+    if (['button', 'a', 'input', 'select', 'textarea', 'label', 'summary'].includes(tag)) return true;
+    if (htmlEl.getAttribute('role') === 'button' || htmlEl.getAttribute('role') === 'link') return true;
+    if (htmlEl.getAttribute('tabindex') !== null) return true;
+    return false;
+}
+
+function resolveClickTarget(el: Element): Element {
+    if (isInteractable(el)) return el;
+    const interactiveAncestor = el.closest('button, a, input, select, textarea, label, summary, [role="button"], [role="link"], [tabindex]');
+    return interactiveAncestor || el;
+}
+
+function resolveTypeTarget(el: Element): Element {
+    const htmlEl = el as HTMLElement;
+    const tag = el.tagName.toLowerCase();
+    if (['input', 'textarea', 'select'].includes(tag) || htmlEl.isContentEditable) return el;
+
+    const nested = el.querySelector('input, textarea, select, [contenteditable="true"], [contenteditable=""], [role="textbox"]');
+    return nested || el;
+}
+
+function collectElementsIncludingShadow(root: ParentNode = document, limit = 5000): Element[] {
+    const out: Element[] = [];
+
+    const walk = (nodeRoot: ParentNode): void => {
+        const walker = document.createTreeWalker(nodeRoot, NodeFilter.SHOW_ELEMENT);
+        let node: Node | null = walker.nextNode();
+
+        while (node) {
+            const el = node as Element;
+            out.push(el);
+            if (out.length >= limit) return;
+
+            const shadowRoot = (el as HTMLElement).shadowRoot;
+            if (shadowRoot) {
+                walk(shadowRoot);
+                if (out.length >= limit) return;
+            }
+
+            node = walker.nextNode();
+        }
+    };
+
+    walk(root);
+    return out;
+}
+
 // Smart element finder — supports CSS, XPath, and text-based selection
 function findElement(selector: string): Element | null {
     // Text-based matching
     if (selector.startsWith('text:')) {
-        const searchText = selector.slice(5).trim().toLowerCase();
-        const walker = document.createTreeWalker(
-            document.body,
-            NodeFilter.SHOW_ELEMENT,
-            {
-                acceptNode: (node) => {
-                    const el = node as HTMLElement;
-                    const directText = Array.from(el.childNodes)
-                        .filter(n => n.nodeType === Node.TEXT_NODE)
-                        .map(n => n.textContent?.trim())
-                        .join(' ')
-                        .toLowerCase();
+        const searchText = normalizeTextForMatch(selector.slice(5));
+        if (!searchText) return null;
 
-                    if (
-                        directText.includes(searchText) ||
-                        el.getAttribute('aria-label')?.toLowerCase().includes(searchText) ||
-                        el.getAttribute('title')?.toLowerCase().includes(searchText) ||
-                        el.getAttribute('placeholder')?.toLowerCase().includes(searchText)
-                    ) {
-                        return NodeFilter.FILTER_ACCEPT;
-                    }
-                    return NodeFilter.FILTER_SKIP;
-                },
+        const candidates = collectElementsIncludingShadow(document, 6000);
+        let best: { element: Element; score: number } | null = null;
+
+        for (const candidate of candidates) {
+            if (!isVisibleForMatch(candidate)) continue;
+
+            const fields = [
+                normalizeTextForMatch((candidate as HTMLElement).innerText || candidate.textContent),
+                normalizeTextForMatch(candidate.getAttribute('aria-label')),
+                normalizeTextForMatch(candidate.getAttribute('title')),
+                normalizeTextForMatch(candidate.getAttribute('placeholder')),
+            ].filter(Boolean);
+            if (fields.length === 0) continue;
+
+            let score = 0;
+            for (const field of fields) {
+                if (field === searchText) score = Math.max(score, 100);
+                else if (field.startsWith(searchText)) score = Math.max(score, 80);
+                else if (field.includes(searchText)) score = Math.max(score, 60);
             }
-        );
+            if (score === 0) continue;
 
-        const results: Element[] = [];
-        let node: Node | null;
-        while ((node = walker.nextNode())) {
-            results.push(node as Element);
+            const clickTarget = resolveClickTarget(candidate);
+            if (isInteractable(clickTarget)) score += 25;
+            if (clickTarget !== candidate) score += 8;
+            if (['BUTTON', 'A'].includes(clickTarget.tagName)) score += 10;
+
+            const htmlEl = clickTarget as HTMLInputElement;
+            if (htmlEl.disabled || clickTarget.getAttribute('aria-disabled') === 'true') score -= 40;
+
+            if (!best || score > best.score) {
+                best = { element: clickTarget, score };
+            }
         }
 
-        // Prefer interactive elements
-        const interactive = results.find(
-            el => ['BUTTON', 'A', 'INPUT', 'SELECT', 'TEXTAREA'].includes(el.tagName) ||
-                el.getAttribute('role') === 'button' ||
-                el.getAttribute('tabindex') !== null
-        );
-        return interactive || results[0] || null;
+        return best?.element || null;
     }
 
     // XPath
@@ -86,24 +152,19 @@ function findElement(selector: string): Element | null {
 // Find all matching elements
 function findElements(selector: string, limit = 20): Element[] {
     if (selector.startsWith('text:')) {
-        const searchText = selector.slice(5).trim().toLowerCase();
+        const searchText = normalizeTextForMatch(selector.slice(5));
         const results: Element[] = [];
-        const walker = document.createTreeWalker(
-            document.body,
-            NodeFilter.SHOW_ELEMENT,
-            {
-                acceptNode: (node) => {
-                    const el = node as HTMLElement;
-                    const text = el.textContent?.trim().toLowerCase() || '';
-                    if (!text || !text.includes(searchText)) return NodeFilter.FILTER_SKIP;
-                    return NodeFilter.FILTER_ACCEPT;
-                },
-            }
-        );
+        for (const el of collectElementsIncludingShadow(document, 6000)) {
+            if (results.length >= limit) break;
+            if (!isVisibleForMatch(el)) continue;
 
-        let node: Node | null;
-        while ((node = walker.nextNode()) && results.length < limit) {
-            results.push(node as Element);
+            const text = normalizeTextForMatch((el as HTMLElement).innerText || el.textContent);
+            const aria = normalizeTextForMatch(el.getAttribute('aria-label'));
+            const title = normalizeTextForMatch(el.getAttribute('title'));
+            const placeholder = normalizeTextForMatch(el.getAttribute('placeholder'));
+            if (text.includes(searchText) || aria.includes(searchText) || title.includes(searchText) || placeholder.includes(searchText)) {
+                results.push(resolveClickTarget(el));
+            }
         }
         return results;
     }
@@ -214,16 +275,58 @@ function selectorHint(el: Element): string {
     return el.tagName.toLowerCase();
 }
 
+function fastHash(input: string): string {
+    let hash = 2166136261;
+    for (let i = 0; i < input.length; i++) {
+        hash ^= input.charCodeAt(i);
+        hash += (hash << 1) + (hash << 4) + (hash << 7) + (hash << 8) + (hash << 24);
+    }
+    return (hash >>> 0).toString(16);
+}
+
+interface DomStatePayload {
+    hash: string;
+    url: string;
+    title: string;
+    scrollY: number;
+    scrollHeight: number;
+    interactiveCount: number;
+}
+
+function getDomStatePayload(): DomStatePayload {
+    const keyNodes = Array.from(document.querySelectorAll('h1, h2, h3, a, button, input, textarea, select, [role="button"]'))
+        .slice(0, 180);
+
+    const signature = keyNodes
+        .map((el) => {
+            const htmlEl = el as HTMLElement;
+            const text = normalizeTextForMatch(htmlEl.innerText || htmlEl.textContent).slice(0, 50);
+            const href = normalizeTextForMatch(el.getAttribute('href')).slice(0, 60);
+            const aria = normalizeTextForMatch(el.getAttribute('aria-label')).slice(0, 40);
+            return `${el.tagName.toLowerCase()}|${selectorHint(el)}|${text}|${href}|${aria}`;
+        })
+        .join('||');
+
+    const signatureSeed = [
+        location.href,
+        document.title,
+        String(Math.round(window.scrollY)),
+        String(document.body?.scrollHeight || 0),
+        signature,
+    ].join('::');
+
+    return {
+        hash: fastHash(signatureSeed),
+        url: location.href,
+        title: document.title,
+        scrollY: Math.round(window.scrollY),
+        scrollHeight: document.body?.scrollHeight || 0,
+        interactiveCount: document.querySelectorAll('a, button, input, textarea, select, [role="button"]').length,
+    };
+}
+
 function isLikelyVisible(el: Element): boolean {
-    const htmlEl = el as HTMLElement;
-    if (htmlEl.hidden || htmlEl.getAttribute('aria-hidden') === 'true') return false;
-    try {
-        const style = window.getComputedStyle(el);
-        if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
-            return false;
-        }
-    } catch { /* ignore */ }
-    return true;
+    return isVisibleForMatch(el);
 }
 
 function isRelevantNode(el: Element): boolean {
@@ -363,8 +466,13 @@ async function handleDomAction(
     switch (action) {
         case 'dom_click': {
             const selector = args.selector as string;
-            const element = findElement(selector);
+            const found = findElement(selector);
+            const element = found ? resolveClickTarget(found) : null;
             if (!element) return `Element not found: ${selector}`;
+            const htmlEl = element as HTMLInputElement;
+            if (htmlEl.disabled || element.getAttribute('aria-disabled') === 'true') {
+                return `Element found but disabled: ${selector}`;
+            }
             highlightElement(element, '#4ade80');
             await simulateClick(element);
             const text = (element as HTMLElement).textContent?.trim().slice(0, 50) || element.tagName;
@@ -375,7 +483,8 @@ async function handleDomAction(
             const selector = args.selector as string;
             const text = args.text as string;
             const clearFirst = args.clearFirst !== false;
-            const element = findElement(selector);
+            const found = findElement(selector);
+            const element = found ? resolveTypeTarget(found) : null;
             if (!element) return `Element not found: ${selector}`;
             highlightElement(element, '#60a5fa');
             await simulateType(element, text, clearFirst);
@@ -400,11 +509,23 @@ async function handleDomAction(
             const limit = (args.limit as number) || 20;
             const elements = findElements(selector, limit);
             if (elements.length === 0) return `No elements found: ${selector}`;
-            const texts = elements.map((el, i) => {
-                const text = (el as HTMLElement).textContent?.trim().slice(0, 200) || '';
-                return `[${i + 1}] ${text}`;
+            const rows = elements.map((el, i) => {
+                const htmlEl = el as HTMLElement;
+                const text = normalizeValue((htmlEl.innerText || htmlEl.textContent || '').trim(), 220);
+                const href = (el as HTMLAnchorElement).href || el.getAttribute('href') || '';
+                const src = (el as HTMLImageElement).src || el.getAttribute('src') || '';
+                const value = 'value' in htmlEl ? ((htmlEl as HTMLInputElement).value || '') : '';
+                return {
+                    index: i + 1,
+                    tag: el.tagName.toLowerCase(),
+                    selector: selectorHint(el),
+                    text,
+                    href: normalizeValue(href, 120),
+                    src: normalizeValue(src, 120),
+                    value: normalizeValue(value, 120),
+                };
             });
-            return `Found ${elements.length} elements:\n${texts.join('\n')}`;
+            return `Found ${elements.length} elements:\n${rows.map(r => JSON.stringify(r)).join('\n')}`;
         }
 
         case 'dom_extract_list': {
@@ -419,8 +540,8 @@ async function handleDomAction(
                     const el = container.querySelector(field.selector);
                     if (el) {
                         item[field.name] = field.attribute
-                            ? (el.getAttribute(field.attribute) || '')
-                            : (el.textContent?.trim() || '');
+                            ? normalizeValue(el.getAttribute(field.attribute) || '', 200)
+                            : normalizeValue((el.textContent?.trim() || ''), 200);
                     }
                 }
                 return `[${i + 1}] ${JSON.stringify(item)}`;
@@ -463,6 +584,11 @@ async function handleDomAction(
                 ? snapshot.slice(0, maxLen) + '\n... (truncated)'
                 : snapshot;
             return truncated;
+        }
+
+        case 'dom_state': {
+            const payload = getDomStatePayload();
+            return JSON.stringify(payload);
         }
 
         default:

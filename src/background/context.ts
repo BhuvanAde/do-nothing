@@ -32,7 +32,8 @@ Use these selector patterns:
 4. For multi-step tasks, do them step by step, reporting progress
 5. If a selector fails, try alternatives before giving up
 6. Be concise in your text responses
-7. If repeated tool attempts are not making progress, STOP calling tools and provide a best-effort synopsis + final answer`;
+7. Use DOM change markers from tool results: if result says "[DOM changed: no]", do not repeat the same selector blindly
+8. If repeated tool attempts are not making progress, STOP calling tools and provide a best-effort synopsis + final answer`;
 
 export interface PageContext {
     url: string;
