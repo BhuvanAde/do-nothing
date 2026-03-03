@@ -56,7 +56,7 @@ interface DomExecutionPolicy {
 }
 
 function getDomPolicyForSkill(skill?: Skill): DomExecutionPolicy {
-    if (skill?.id === 'linkedin-connect') {
+    if (skill?.id === 'linkedin-connect' || skill?.id === 'linkedin-comment') {
         return {
             snapshotStrategy: 'final-only',
             refreshMaxChars: 1600,
@@ -322,6 +322,12 @@ async function handleMessage(message: any): Promise<unknown> {
                 let skillContext = '';
                 if (activeSkill) {
                     skillContext = `\n\n[Active Skill: ${activeSkill.name}]\n${activeSkill.systemPrompt}`;
+                    notifySidePanel({
+                        type: 'ACTIVE_SKILL',
+                        skillId: activeSkill.id,
+                        skillName: activeSkill.name,
+                        inferred: !!inferredSkill,
+                    });
                     if (inferredSkill) {
                         notifySidePanel({
                             type: 'PIPELINE_STEP',
@@ -330,6 +336,13 @@ async function handleMessage(message: any): Promise<unknown> {
                             detail: `Auto-selected skill: ${activeSkill.name}`,
                         });
                     }
+                } else {
+                    notifySidePanel({
+                        type: 'ACTIVE_SKILL',
+                        skillId: null,
+                        skillName: null,
+                        inferred: false,
+                    });
                 }
 
                 const systemPrompt = buildSystemPrompt(page);

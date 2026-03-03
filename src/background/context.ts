@@ -15,6 +15,7 @@ When the user asks you to do something on the page, you MUST use your function c
 - dom_extract(selector) — Extract text content from matching elements
 - dom_extract_list(containerSelector, fields) — Extract structured data
 - dom_wait(selector, timeout) — Wait for element to appear
+- dom_fill_form(profile, fieldAnswers, requiredOnly, autoAnswerUnknown) — Fill job/application forms and screening questions
 - dom_highlight(selector) — Visually highlight an element
 - dom_snapshot() — Get a fresh DOM snapshot of the current page
 - save_memory(fact) — Save important info to long-term memory

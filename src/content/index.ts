@@ -406,7 +406,368 @@ function deriveFallbackSelectors(selector: string): string[] {
         out.push('text:message');
     }
 
+    if (s.includes('comment')) {
+        out.push('text:comment');
+        out.push('button[aria-label*="Comment"]');
+    }
+
+    if (s.includes('apply') || s.includes('easy apply')) {
+        out.push('text:easy apply');
+        out.push('text:apply');
+        out.push('button[aria-label*="Easy Apply"]');
+        out.push('button[aria-label*="Apply"]');
+        out.push('[data-control-name*="jobdetails_topcard_inapply"]');
+        out.push('[data-control-name*="jobdetails_topcard_apply"]');
+    }
+
     return Array.from(new Set(out.map(sanitizeSelector))).filter(Boolean);
+}
+
+const clickedActionKeys = new Set<string>();
+let clickedActionUrl = '';
+
+function ensureActionCacheFresh(): void {
+    const url = location.href;
+    if (clickedActionUrl !== url) {
+        clickedActionKeys.clear();
+        clickedActionUrl = url;
+    }
+}
+
+function getElementActionKey(el: Element): string {
+    const htmlEl = el as HTMLElement;
+    const text = normalizeTextForMatch((htmlEl.innerText || htmlEl.textContent || '').slice(0, 60));
+    const aria = normalizeTextForMatch(el.getAttribute('aria-label'));
+    const title = normalizeTextForMatch(el.getAttribute('title'));
+    return `${selectorHint(el)}|${aria}|${title}|${text}`;
+}
+
+function rememberClicked(el: Element): void {
+    ensureActionCacheFresh();
+    clickedActionKeys.add(getElementActionKey(el));
+    if (clickedActionKeys.size > 800) {
+        const first = clickedActionKeys.values().next().value;
+        if (first) clickedActionKeys.delete(first);
+    }
+}
+
+function pickNextConnectCandidate(primarySelector: string): Element | null {
+    ensureActionCacheFresh();
+    const candidates: Element[] = [];
+
+    const pushUnique = (els: Element[]) => {
+        for (const el of els) {
+            const target = resolveClickTarget(el);
+            if (!isVisibleForMatch(target)) continue;
+            if (!isInteractable(target)) continue;
+            if (candidates.includes(target)) continue;
+            candidates.push(target);
+        }
+    };
+
+    pushUnique(findElements(primarySelector, 120));
+    pushUnique(findElements('button[aria-label*="Connect"]', 120));
+    pushUnique(findElements('button[aria-label*="Invite"]', 120));
+    pushUnique(findElements('text:connect', 120));
+    pushUnique(findElements('text:invite', 120));
+
+    for (const c of candidates) {
+        const htmlEl = c as HTMLInputElement;
+        if (htmlEl.disabled || c.getAttribute('aria-disabled') === 'true') continue;
+        if (clickedActionKeys.has(getElementActionKey(c))) continue;
+        return c;
+    }
+    return candidates[0] || null;
+}
+
+function pickNextApplyCandidate(primarySelector: string): Element | null {
+    ensureActionCacheFresh();
+    const candidates: Element[] = [];
+
+    const pushUnique = (els: Element[]) => {
+        for (const el of els) {
+            const target = resolveClickTarget(el);
+            if (!isVisibleForMatch(target)) continue;
+            if (!isInteractable(target)) continue;
+            if (candidates.includes(target)) continue;
+            candidates.push(target);
+        }
+    };
+
+    pushUnique(findElements(primarySelector, 80));
+    pushUnique(findElements('button[aria-label*="Easy Apply"]', 80));
+    pushUnique(findElements('button[aria-label*="Apply"]', 80));
+    pushUnique(findElements('[data-control-name*="jobdetails_topcard_inapply"]', 80));
+    pushUnique(findElements('[data-control-name*="jobdetails_topcard_apply"]', 80));
+    pushUnique(findElements('text:easy apply', 80));
+    pushUnique(findElements('text:apply', 80));
+
+    for (const c of candidates) {
+        const htmlEl = c as HTMLInputElement;
+        if (htmlEl.disabled || c.getAttribute('aria-disabled') === 'true') continue;
+        if (clickedActionKeys.has(getElementActionKey(c))) continue;
+        return c;
+    }
+    return candidates[0] || null;
+}
+
+function findBestScrollableContainer(): HTMLElement | null {
+    const all = queryAllSafe('*').slice(0, 1200);
+    const candidates = all
+        .filter((el) => {
+            const htmlEl = el as HTMLElement;
+            const scrollable = htmlEl.scrollHeight - htmlEl.clientHeight > 120;
+            if (!scrollable) return false;
+            if (!isVisibleForMatch(el)) return false;
+            try {
+                const style = window.getComputedStyle(el);
+                return style.overflowY === 'auto' || style.overflowY === 'scroll';
+            } catch {
+                return false;
+            }
+        })
+        .map((el) => {
+            const htmlEl = el as HTMLElement;
+            const area = Math.max(1, htmlEl.clientWidth * htmlEl.clientHeight);
+            const depth = (() => {
+                let d = 0;
+                let cur: Element | null = el;
+                while (cur && d < 12) {
+                    d++;
+                    cur = cur.parentElement;
+                }
+                return d;
+            })();
+            return { el: htmlEl, score: area + htmlEl.scrollHeight - depth * 10 };
+        })
+        .sort((a, b) => b.score - a.score);
+
+    return candidates[0]?.el || null;
+}
+
+type FillValue = string | number | boolean;
+type FillProfile = Record<string, FillValue>;
+
+function isFormControlElement(el: Element): el is HTMLElement {
+    return el.matches('input, textarea, select, [contenteditable="true"], [contenteditable=""], [role="textbox"]');
+}
+
+function getAllFormControls(): HTMLElement[] {
+    return queryAllSafe('input, textarea, select, [contenteditable="true"], [contenteditable=""], [role="textbox"]')
+        .filter(isFormControlElement)
+        .filter(isVisibleForMatch);
+}
+
+function isRequiredControl(el: HTMLElement): boolean {
+    return el.hasAttribute('required') || el.getAttribute('aria-required') === 'true';
+}
+
+function isControlFilled(el: HTMLElement): boolean {
+    if (el.matches('[contenteditable="true"], [contenteditable=""], [role="textbox"]')) {
+        return normalizeTextForMatch(el.textContent).length > 0;
+    }
+    if (el instanceof HTMLInputElement) {
+        if (el.type === 'checkbox' || el.type === 'radio') return el.checked;
+        if (el.type === 'file') return false;
+        return normalizeTextForMatch(el.value).length > 0;
+    }
+    if (el instanceof HTMLTextAreaElement) {
+        return normalizeTextForMatch(el.value).length > 0;
+    }
+    if (el instanceof HTMLSelectElement) {
+        const val = normalizeTextForMatch(el.value);
+        if (!val) return false;
+        if (el.selectedIndex <= 0 && /select|choose/.test(normalizeTextForMatch(el.options[0]?.text || ''))) return false;
+        return true;
+    }
+    return false;
+}
+
+function extractControlLabel(el: HTMLElement): string {
+    const bits: string[] = [];
+
+    const aria = el.getAttribute('aria-label');
+    const placeholder = el.getAttribute('placeholder');
+    const title = el.getAttribute('title');
+    const name = el.getAttribute('name');
+    const id = el.getAttribute('id');
+
+    if (aria) bits.push(aria);
+    if (placeholder) bits.push(placeholder);
+    if (title) bits.push(title);
+    if (name) bits.push(name);
+
+    if (id) {
+        const forLabel = document.querySelector(`label[for="${CSS.escape(id)}"]`);
+        if (forLabel) bits.push((forLabel.textContent || '').trim());
+    }
+
+    const closestLabel = el.closest('label');
+    if (closestLabel) bits.push((closestLabel.textContent || '').trim());
+
+    const wrapper = el.closest('div, section, form, li');
+    if (wrapper) {
+        const wrapperLabel = wrapper.querySelector('label, legend, h4, h5, h6');
+        if (wrapperLabel) bits.push((wrapperLabel.textContent || '').trim());
+    }
+
+    return normalizeTextForMatch(bits.join(' '));
+}
+
+function asBoolean(value: FillValue): boolean {
+    if (typeof value === 'boolean') return value;
+    if (typeof value === 'number') return value !== 0;
+    const s = normalizeTextForMatch(String(value));
+    return ['true', 'yes', 'y', '1', 'ok'].includes(s);
+}
+
+function toValueString(value: FillValue): string {
+    if (typeof value === 'string') return value;
+    if (typeof value === 'number') return String(value);
+    return value ? 'Yes' : 'No';
+}
+
+function setControlValue(el: HTMLElement, value: FillValue): boolean {
+    if (el instanceof HTMLInputElement) {
+        if (el.type === 'checkbox') {
+            el.checked = asBoolean(value);
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+            return true;
+        }
+        if (el.type === 'radio') {
+            const targetValue = normalizeTextForMatch(toValueString(value));
+            const group = el.name
+                ? (queryAllSafe(`input[type="radio"][name="${CSS.escape(el.name)}"]`) as HTMLInputElement[])
+                : [el];
+            const picked = group.find(r => {
+                const label = normalizeTextForMatch(
+                    (document.querySelector(`label[for="${CSS.escape(r.id)}"]`)?.textContent || '')
+                    || r.value
+                );
+                return label.includes(targetValue) || targetValue.includes(label);
+            }) || el;
+            picked.checked = true;
+            picked.dispatchEvent(new Event('change', { bubbles: true }));
+            return true;
+        }
+        if (el.type === 'file') return false;
+        el.focus();
+        el.value = toValueString(value);
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+    }
+
+    if (el instanceof HTMLTextAreaElement) {
+        el.focus();
+        el.value = toValueString(value);
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+    }
+
+    if (el instanceof HTMLSelectElement) {
+        const target = normalizeTextForMatch(toValueString(value));
+        let bestIdx = -1;
+        for (let i = 0; i < el.options.length; i++) {
+            const optionText = normalizeTextForMatch(el.options[i].text);
+            const optionVal = normalizeTextForMatch(el.options[i].value);
+            if (optionText === target || optionVal === target) {
+                bestIdx = i;
+                break;
+            }
+            if (bestIdx < 0 && (optionText.includes(target) || target.includes(optionText))) {
+                bestIdx = i;
+            }
+        }
+        if (bestIdx < 0 && el.options.length > 1) bestIdx = 1;
+        if (bestIdx >= 0) {
+            el.selectedIndex = bestIdx;
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+            return true;
+        }
+        return false;
+    }
+
+    if (el.matches('[contenteditable="true"], [contenteditable=""], [role="textbox"]')) {
+        el.focus();
+        el.textContent = toValueString(value);
+        el.dispatchEvent(new InputEvent('input', { bubbles: true, data: toValueString(value), inputType: 'insertText' }));
+        return true;
+    }
+
+    return false;
+}
+
+function findControlByLabelText(labelText: string): HTMLElement | null {
+    const query = normalizeTextForMatch(labelText);
+    if (!query) return null;
+
+    const labels = queryAllSafe('label, legend, span, div').slice(0, 1200);
+    for (const labelNode of labels) {
+        if (!isVisibleForMatch(labelNode)) continue;
+        const text = normalizeTextForMatch(labelNode.textContent);
+        if (!text || !text.includes(query)) continue;
+
+        if (labelNode.tagName.toLowerCase() === 'label') {
+            const forId = labelNode.getAttribute('for');
+            if (forId) {
+                const byId = document.getElementById(forId);
+                if (byId && isFormControlElement(byId)) return byId;
+            }
+        }
+
+        const inLabel = labelNode.querySelector('input, textarea, select, [contenteditable="true"], [contenteditable=""], [role="textbox"]');
+        if (inLabel && isFormControlElement(inLabel)) return inLabel;
+
+        const wrapper = labelNode.closest('div, li, section, form');
+        if (wrapper) {
+            const near = wrapper.querySelector('input, textarea, select, [contenteditable="true"], [contenteditable=""], [role="textbox"]');
+            if (near && isFormControlElement(near)) return near;
+        }
+    }
+
+    for (const control of getAllFormControls()) {
+        const controlLabel = extractControlLabel(control);
+        if (controlLabel.includes(query) || query.includes(controlLabel)) return control;
+    }
+    return null;
+}
+
+function lookupProfileValue(label: string, profile: FillProfile): FillValue | undefined {
+    const l = normalizeTextForMatch(label);
+    const v = (key: string) => profile[key];
+
+    if (/\b(first name|given name)\b/.test(l)) return v('firstName') ?? v('name');
+    if (/\b(last name|surname|family name)\b/.test(l)) return v('lastName') ?? v('name');
+    if (/\b(full name|name)\b/.test(l)) return v('fullName') ?? v('name');
+    if (/\bemail\b/.test(l)) return v('email');
+    if (/\b(phone|mobile|contact number)\b/.test(l)) return v('phone');
+    if (/\b(location|city|state|country)\b/.test(l)) return v('location');
+    if (/\b(linkedin)\b/.test(l)) return v('linkedin');
+    if (/\b(portfolio|website|github)\b/.test(l)) return v('portfolio') ?? v('website') ?? v('github');
+    if (/\b(experience|years)\b/.test(l)) return v('yearsExperience') ?? v('experience');
+    if (/\b(current company|company)\b/.test(l)) return v('company');
+    if (/\b(current title|job title|title)\b/.test(l)) return v('title') ?? v('jobTitle');
+    if (/\b(salary|compensation|ctc)\b/.test(l)) return v('salary') ?? v('salaryExpectation');
+    if (/\b(work authorization|authorized|sponsorship|visa)\b/.test(l)) return v('workAuthorization') ?? v('sponsorship');
+    if (/\b(relocate|relocation)\b/.test(l)) return v('relocation');
+    if (/\b(remote)\b/.test(l)) return v('remote');
+    if (/\b(notice period|joining)\b/.test(l)) return v('noticePeriod');
+    return undefined;
+}
+
+function fallbackAnswerFor(label: string, control: HTMLElement): FillValue | undefined {
+    const l = normalizeTextForMatch(label);
+    if (control instanceof HTMLInputElement && (control.type === 'checkbox' || control.type === 'radio')) {
+        return true;
+    }
+    if (/\b(work authorization|authorized|sponsorship|visa|eligible)\b/.test(l)) return true;
+    if (/\b(relocate|relocation|remote)\b/.test(l)) return true;
+    if (/\b(years|experience)\b/.test(l)) return '3';
+    if (/\b(salary|compensation|ctc)\b/.test(l)) return 'Negotiable';
+    if (/\b(notice period|joining)\b/.test(l)) return '2 weeks';
+    return 'N/A';
 }
 
 // Simulate human-like click
@@ -710,6 +1071,14 @@ async function handleDomAction(
                     if (found) break;
                 }
             }
+            if ((selector.toLowerCase().includes('connect') || selector.toLowerCase().includes('invite'))) {
+                const candidate = pickNextConnectCandidate(selector);
+                if (candidate) found = candidate;
+            }
+            if ((selector.toLowerCase().includes('apply'))) {
+                const candidate = pickNextApplyCandidate(selector);
+                if (candidate) found = candidate;
+            }
             const element = found ? resolveClickTarget(found) : null;
             if (!element) return `Element not found: ${selector}`;
             const htmlEl = element as HTMLInputElement;
@@ -718,6 +1087,7 @@ async function handleDomAction(
             }
             highlightElement(element, '#4ade80');
             await simulateClick(element);
+            rememberClicked(element);
             const text = (element as HTMLElement).textContent?.trim().slice(0, 50) || element.tagName;
             return `Clicked: "${text}" (${element.tagName.toLowerCase()})`;
         }
@@ -737,14 +1107,31 @@ async function handleDomAction(
         case 'dom_scroll': {
             const direction = args.direction as string;
             const amount = (args.amount as number) || 500;
+            const beforeY = window.scrollY;
             switch (direction) {
                 case 'up': window.scrollBy({ top: -amount, behavior: 'smooth' }); break;
                 case 'down': window.scrollBy({ top: amount, behavior: 'smooth' }); break;
                 case 'top': window.scrollTo({ top: 0, behavior: 'smooth' }); break;
                 case 'bottom': window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' }); break;
             }
-            await sleep(500);
-            return `Scrolled ${direction} by ${amount}px. Page: ${document.body.scrollHeight}px total, at ${window.scrollY}px`;
+            await sleep(350);
+            const afterY = window.scrollY;
+
+            let fallbackUsed = false;
+            if (Math.abs(afterY - beforeY) < 6 && direction !== 'top' && direction !== 'bottom') {
+                const container = findBestScrollableContainer();
+                if (container) {
+                    fallbackUsed = true;
+                    const beforeTop = container.scrollTop;
+                    if (direction === 'up') container.scrollTop -= amount;
+                    if (direction === 'down') container.scrollTop += amount;
+                    await sleep(250);
+                    const afterTop = container.scrollTop;
+                    return `Scrolled ${direction} by ${amount}px in container (${selectorHint(container)}), ${beforeTop}px -> ${afterTop}px`;
+                }
+            }
+
+            return `Scrolled ${direction} by ${amount}px${fallbackUsed ? ' (fallback)' : ''}. Page: ${document.body.scrollHeight}px total, at ${window.scrollY}px`;
         }
 
         case 'dom_extract': {
@@ -809,6 +1196,73 @@ async function handleDomAction(
                 await sleep(200);
             }
             return `Timeout waiting for element: ${selector} (${timeout}ms)`;
+        }
+
+        case 'dom_fill_form': {
+            const rawProfile = args.profile as FillProfile | string | undefined;
+            let profile: FillProfile = {};
+            if (typeof rawProfile === 'string') {
+                try {
+                    const parsed = JSON.parse(rawProfile);
+                    if (parsed && typeof parsed === 'object') {
+                        profile = parsed as FillProfile;
+                    }
+                } catch {
+                    profile = {};
+                }
+            } else if (rawProfile && typeof rawProfile === 'object') {
+                profile = rawProfile as FillProfile;
+            }
+            const fieldAnswers = (args.fieldAnswers as Array<{ label?: string; selector?: string; value?: FillValue }> | undefined) || [];
+            const requiredOnly = args.requiredOnly !== false;
+            const autoAnswerUnknown = args.autoAnswerUnknown !== false;
+
+            let filled = 0;
+            let skipped = 0;
+            const explicitMisses: string[] = [];
+
+            for (const fa of fieldAnswers) {
+                const selector = fa.selector ? sanitizeSelector(fa.selector) : '';
+                const target = selector
+                    ? (findElement(selector) as HTMLElement | null)
+                    : (fa.label ? findControlByLabelText(fa.label) : null);
+                const control = target ? resolveTypeTarget(target) as HTMLElement : null;
+                if (!control || !isFormControlElement(control) || !isVisibleForMatch(control)) {
+                    explicitMisses.push(fa.label || fa.selector || 'unknown');
+                    continue;
+                }
+                if (fa.value === undefined) {
+                    explicitMisses.push(fa.label || fa.selector || 'unknown');
+                    continue;
+                }
+                if (setControlValue(control, fa.value)) {
+                    filled++;
+                }
+            }
+
+            const controls = getAllFormControls();
+            for (const control of controls) {
+                if (requiredOnly && !isRequiredControl(control)) continue;
+                if (isControlFilled(control)) continue;
+
+                const label = extractControlLabel(control);
+                let answer = lookupProfileValue(label, profile);
+                if (answer === undefined && autoAnswerUnknown) {
+                    answer = fallbackAnswerFor(label, control);
+                }
+                if (answer === undefined) {
+                    skipped++;
+                    continue;
+                }
+                if (setControlValue(control, answer)) {
+                    filled++;
+                } else {
+                    skipped++;
+                }
+            }
+
+            const miss = explicitMisses.length > 0 ? ` Explicit unmatched: ${explicitMisses.slice(0, 5).join(', ')}` : '';
+            return `Form fill completed: filled ${filled}, skipped ${skipped}, controls scanned ${controls.length}.${miss}`;
         }
 
         case 'dom_highlight': {

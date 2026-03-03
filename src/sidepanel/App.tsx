@@ -39,6 +39,7 @@ export function App() {
     const [hasApiKey, setHasApiKey] = useState(false);
     const [currentUrl, setCurrentUrl] = useState('');
     const [pipelineSteps, setPipelineSteps] = useState<PipelineStep[]>([]);
+    const [activeSkillLabel, setActiveSkillLabel] = useState('');
 
     useEffect(() => {
         loadSession();
@@ -133,6 +134,11 @@ export function App() {
                         }
                         return [...prev, step];
                     });
+                    break;
+                }
+
+                case 'ACTIVE_SKILL': {
+                    setActiveSkillLabel(message.skillName || '');
                     break;
                 }
             }
@@ -315,6 +321,7 @@ export function App() {
                         hasApiKey={hasApiKey}
                         pipelineSteps={pipelineSteps}
                         onRetry={handleRetry}
+                        activeSkillLabel={activeSkillLabel}
                     />
                 )}
                 {activeTab === 'skills' && (

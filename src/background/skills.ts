@@ -81,6 +81,32 @@ Report progress: "Followed X of Y targets". Skip already-followed profiles.`,
         actions: ['click', 'scroll', 'waitForElement', 'extractText'],
     },
     {
+        id: 'linkedin-comment',
+        name: 'LinkedIn Comment',
+        description: 'Comment on LinkedIn posts with context-aware replies',
+        icon: '🗨️',
+        category: 'social',
+        matchUrls: [/linkedin\.com/i],
+        examplePrompts: [
+            'Comment on this post professionally',
+            'Add a concise thoughtful comment to visible posts',
+            'Reply to the first 3 posts with a friendly comment',
+        ],
+        systemPrompt: `You are automating LinkedIn commenting.
+Key DOM patterns:
+- Post cards are in feed containers and include action bars with Comment buttons
+- Open comment composer by clicking "Comment" or a comment icon button
+- Comment input is usually a contenteditable element in the post card/modal
+- Submit with "Post" button
+Execution strategy:
+1) Identify a target post card first.
+2) Click comment action for that specific card.
+3) Type comment in the opened composer for the same card.
+4) Click Post and verify the composer is cleared/closed.
+Use valid selectors only; do not use :has-text(). Use text:... or valid CSS selectors.`,
+        actions: ['click', 'type', 'scroll', 'waitForElement', 'extractText'],
+    },
+    {
         id: 'behance-follow',
         name: 'Behance Follow',
         description: 'Follow creators and projects on Behance',
@@ -223,8 +249,14 @@ Key DOM patterns:
 - Application modals with form fields
 - Next/Submit buttons in multi-step applications
 - Resume upload sections
+Execution strategy:
+1) Open one target job card and click Easy Apply/Apply.
+2) For each application step, call dom_fill_form with profile + explicit fieldAnswers when needed.
+3) Handle screening questions, required checkboxes/radios/selects, and textarea answers before Next/Submit.
+4) Continue until final Review/Submit step; do not stop after first form page.
+5) If a specific required answer is missing, ask user only for that field.
 Fill forms with user's info from memory. Skip jobs already applied to.`,
-        actions: ['click', 'type', 'scroll', 'waitForElement', 'extractText'],
+        actions: ['click', 'type', 'scroll', 'waitForElement', 'extractText', 'fillForm'],
     },
     {
         id: 'email-drafter',
@@ -287,6 +319,7 @@ function scoreIntentMatch(skill: Skill, message: string): number {
         'linkedin-connect': ['connect', 'connection', 'invite', 'add note', 'request'],
         'linkedin-outreach': ['message', 'dm', 'outreach', 'reply'],
         'linkedin-follow': ['follow', 'followers', 'following'],
+        'linkedin-comment': ['comment', 'reply', 'post comment', 'add comment', 'commenting'],
         'job-applier': ['apply', 'application', 'easy apply', 'job'],
         'data-extractor': ['extract', 'scrape', 'emails', 'phone', 'table', 'data'],
         'page-summarizer': ['summarize', 'summary', 'tldr', 'key points'],

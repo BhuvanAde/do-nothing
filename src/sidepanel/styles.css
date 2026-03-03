@@ -432,6 +432,18 @@ body {
     animation-delay: 0.4s;
 }
 
+.active-skill-chip {
+    align-self: flex-start;
+    margin: 8px 0 10px 8px;
+    padding: 5px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    color: var(--text-primary);
+    font-size: 11px;
+    font-weight: 600;
+}
+
 @keyframes bounce {
 
     0%,

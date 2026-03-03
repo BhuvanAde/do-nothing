@@ -18,6 +18,7 @@ interface ChatPanelProps {
     hasApiKey: boolean;
     onRetry: () => void;
     pipelineSteps: PipelineStep[];
+    activeSkillLabel?: string;
 }
 
 const QUICK_ACTIONS = [
@@ -37,7 +38,7 @@ const STEP_LABELS: Record<string, { icon: string; label: string }> = {
     error: { icon: '❌', label: 'Error' },
 };
 
-export function ChatPanel({ messages, onSendMessage, isProcessing, onCancel, hasApiKey, pipelineSteps, onRetry }: ChatPanelProps) {
+export function ChatPanel({ messages, onSendMessage, isProcessing, onCancel, hasApiKey, pipelineSteps, onRetry, activeSkillLabel }: ChatPanelProps) {
     const [input, setInput] = useState('');
     const messagesEndRef = useRef<HTMLDivElement>(null);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -175,6 +176,11 @@ export function ChatPanel({ messages, onSendMessage, isProcessing, onCancel, has
     return (
         <div className="chat-panel">
             <div className="messages-area">
+                {activeSkillLabel && (
+                    <div className="active-skill-chip">
+                        Skill: {activeSkillLabel}
+                    </div>
+                )}
                 {messages.map(msg => (
                     <div key={msg.id} className={`message ${msg.role}`}>
                         <div className="message-avatar">
