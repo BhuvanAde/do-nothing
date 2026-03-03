@@ -1547,33 +1547,45 @@ button {
     aspect-ratio: 1 / 1;
     border-radius: 50%;
     background-color: transparent;
-    animation: loader-rotate 3s linear infinite;
+    animation: loader-rotate 4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
     z-index: 0;
 }
 
 @keyframes loader-rotate {
     0% {
-        transform: rotate(90deg);
+        transform: rotate(90deg) scale(1);
         box-shadow:
             0 10px 20px 0 rgba(255, 255, 255, 0.2) inset,
             0 20px 30px 0 rgba(95, 144, 255, 0.5) inset,
             0 60px 60px 0 rgba(30, 128, 236, 0.4) inset;
+        filter: brightness(1) drop-shadow(0 0 10px rgba(95, 144, 255, 0.1));
     }
 
-    50% {
-        transform: rotate(270deg);
+    33% {
+        transform: rotate(210deg) scale(1.05);
         box-shadow:
-            0 10px 20px 0 rgba(255, 255, 255, 0.2) inset,
-            0 20px 10px 0 rgba(10, 191, 214, 0.5) inset,
-            0 40px 60px 0 rgba(30, 98, 128, 0.4) inset;
+            0 10px 20px 0 rgba(255, 255, 255, 0.25) inset,
+            0 30px 40px 0 rgba(10, 191, 214, 0.6) inset,
+            0 70px 70px 0 rgba(30, 98, 128, 0.5) inset;
+        filter: brightness(1.1) drop-shadow(0 0 20px rgba(10, 191, 214, 0.3));
+    }
+
+    66% {
+        transform: rotate(330deg) scale(0.95);
+        box-shadow:
+            0 8px 16px 0 rgba(255, 255, 255, 0.15) inset,
+            0 15px 20px 0 rgba(147, 95, 255, 0.5) inset,
+            0 50px 50px 0 rgba(98, 30, 236, 0.4) inset;
+        filter: brightness(0.9) drop-shadow(0 0 15px rgba(147, 95, 255, 0.2));
     }
 
     100% {
-        transform: rotate(450deg);
+        transform: rotate(450deg) scale(1);
         box-shadow:
             0 10px 20px 0 rgba(255, 255, 255, 0.2) inset,
             0 20px 30px 0 rgba(95, 144, 255, 0.5) inset,
             0 60px 60px 0 rgba(30, 128, 236, 0.4) inset;
+        filter: brightness(1) drop-shadow(0 0 10px rgba(95, 144, 255, 0.1));
     }
 }
 

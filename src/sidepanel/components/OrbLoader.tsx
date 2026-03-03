@@ -16,7 +16,6 @@ export function OrbLoader() {
                 <span className="loader-letter">g</span>
                 <div className="loader" />
             </div>
-            <p style={{ fontSize: '12px', color: 'var(--text-muted)', letterSpacing: '0.05em', textTransform: 'uppercase', marginTop: '16px' }}>Waiting for magic</p>
         </div>
     );
 }
