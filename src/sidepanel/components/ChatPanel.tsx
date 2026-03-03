@@ -1,6 +1,7 @@
 import React, { useRef, useEffect, useState } from 'react';
 import type { PipelineStep } from '../App';
 import { FileText, BarChart, Link, Mail, Check, X, Circle, Loader2, User, Bot } from 'lucide-react';
+import { OrbLoader } from './OrbLoader';
 
 interface ChatMessage {
     id: string;
@@ -168,16 +169,7 @@ export function ChatPanel({ messages, onSendMessage, isProcessing, onCancel, has
             {/* Input Container (Centered initially, stuck to bottom when chat is active) */}
             <div className="chat-center-container">
                 {isInitialEmpty && (
-                    <div className="logo-big">
-                        <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="logo-icon-big">
-                            <circle cx="12" cy="12" r="10"></circle>
-                            <circle cx="12" cy="12" r="4"></circle>
-                            <line x1="21.17" y1="8" x2="12" y2="8"></line>
-                            <line x1="3.95" y1="6.06" x2="8.54" y2="14"></line>
-                            <line x1="10.88" y1="21.94" x2="15.46" y2="14"></line>
-                        </svg>
-                        <h1 className="logo-text-big">Do Nothing</h1>
-                    </div>
+                    <OrbLoader />
                 )}
 
                 <div className="search-box-wrapper">
