@@ -66,22 +66,33 @@ export function ChatPanel({ messages, onSendMessage, isProcessing, onCancel, has
     function renderPipeline() {
         if (pipelineSteps.length === 0) return null;
 
+        const isAllDone = !isProcessing;
+
         return (
-            <div className="pipeline-status">
-                <div className="pipeline-header">
-                    <span>Processing</span>
-                    <Loader2 size={16} className="pipeline-spinner-icon" />
-                </div>
-                <div className="pipeline-steps">
-                    {pipelineSteps.map((ps, i) => (
-                        <div key={`${ps.step}_${i}`} className="pipeline-step">
-                            <span className="pipeline-step-icon">
-                                {ps.status === 'start' ? <Circle strokeWidth={3} size={10} /> : ps.status === 'done' ? <Check strokeWidth={3} size={10} /> : <X strokeWidth={3} size={10} />}
-                            </span>
-                            <span className="pipeline-step-label">{ps.step}</span>
-                            {ps.detail && <span className="pipeline-step-detail">— {ps.detail}</span>}
+            <div className="pipeline-container">
+                <div className="tree-node">
+                    {pipelineSteps.length > 0 && <div className="tree-line-vertical" style={{ bottom: '20px' }}></div>}
+                    <div className="tree-node-content">
+                        <div className={`tree-icon-wrapper ${isAllDone ? 'active' : 'running active'}`}>
+                            {isAllDone ? <Check size={14} /> : <Loader2 size={14} className="tree-icon" />}
                         </div>
-                    ))}
+                        <div className="tree-label">{isAllDone ? 'Completed' : 'Running tasks'}</div>
+                    </div>
+
+                    <div className="tree-children">
+                        {pipelineSteps.map((ps, i) => (
+                            <div key={`${ps.step}_${i}`} className="tree-child-node">
+                                <div className="tree-line-branch"></div>
+                                <div className="tree-node-content">
+                                    <div className={`tree-icon-wrapper ${ps.status === 'start' ? 'active running' : ''}`} style={{ width: 20, height: 20 }}>
+                                        {ps.status === 'start' ? <Loader2 size={12} className="tree-icon" /> : ps.status === 'done' ? <Check size={12} /> : <X size={12} />}
+                                    </div>
+                                    <div className="tree-label">{ps.step}</div>
+                                    {ps.detail && <div className="tree-detail">{ps.detail}</div>}
+                                </div>
+                            </div>
+                        ))}
+                    </div>
                 </div>
             </div>
         );

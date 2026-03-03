@@ -65,36 +65,33 @@ export function SettingsPanel({ onApiKeyChange }: SettingsPanelProps) {
     }
 
     return (
-        <div className="settings-panel">
+        <div className="flex-col gap-6 w-full max-w-2xl mx-auto">
             {/* API Key */}
-            <div className="settings-group">
-                <div className="settings-group-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}><Key size={18} /> API Configuration</div>
-                <div className="settings-field">
-                    <label className="settings-label">Gemini API Key</label>
-                    <div style={{ display: 'flex', gap: '6px' }}>
+            <div className="card" style={{ marginBottom: '24px' }}>
+                <div className="card-header pb-4">
+                    <h3 className="card-title"><Key size={18} /> API Configuration</h3>
+                    <p className="card-description">Manage your Gemini API key securely in local storage.</p>
+                </div>
+                <div className="card-content">
+                    <label className="label">Gemini API Key</label>
+                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                         <input
                             type={showApiKey ? 'text' : 'password'}
-                            className="settings-input"
+                            className="input flex-1"
                             value={settings.apiKey}
                             onChange={e => updateSetting('apiKey', e.target.value)}
                             placeholder="Enter your Gemini API key..."
                         />
                         <button
-                            className="btn btn-sm"
+                            className="btn btn-secondary btn-sm"
                             onClick={() => setShowApiKey(!showApiKey)}
-                            style={{ flexShrink: 0, padding: '6px' }}
                         >
                             {showApiKey ? <EyeOff size={16} /> : <Eye size={16} />}
                         </button>
                     </div>
-                    <span style={{ fontSize: '10px', color: 'var(--text-muted)', marginTop: '4px', display: 'block' }}>
+                    <span style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '8px', display: 'block' }}>
                         Get your key from{' '}
-                        <a
-                            href="https://aistudio.google.com/app/apikey"
-                            target="_blank"
-                            rel="noopener"
-                            style={{ color: 'var(--accent)' }}
-                        >
+                        <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener" style={{ color: 'var(--accent)', textDecoration: 'underline' }}>
                             Google AI Studio
                         </a>
                     </span>
@@ -102,12 +99,15 @@ export function SettingsPanel({ onApiKeyChange }: SettingsPanelProps) {
             </div>
 
             {/* Model Selection */}
-            <div className="settings-group">
-                <div className="settings-group-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}><Bot size={18} /> Model</div>
-                <div className="settings-field">
-                    <label className="settings-label">Gemini Model</label>
+            <div className="card" style={{ marginBottom: '24px' }}>
+                <div className="card-header pb-4">
+                    <h3 className="card-title"><Bot size={18} /> Model Strategy</h3>
+                    <p className="card-description">Choose which underlying Gemini model to use for automation.</p>
+                </div>
+                <div className="card-content">
+                    <label className="label">Gemini Model</label>
                     <select
-                        className="settings-select"
+                        className="select w-full"
                         value={settings.model}
                         onChange={e => updateSetting('model', e.target.value)}
                     >
@@ -121,53 +121,63 @@ export function SettingsPanel({ onApiKeyChange }: SettingsPanelProps) {
             </div>
 
             {/* Automation */}
-            <div className="settings-group">
-                <div className="settings-group-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}><Zap size={18} /> Automation</div>
-                <div className="settings-field">
-                    <label className="settings-label">Action Delay (ms)</label>
-                    <input
-                        type="number"
-                        className="settings-input"
-                        value={settings.actionDelay}
-                        onChange={e => updateSetting('actionDelay', parseInt(e.target.value) || 0)}
-                        min={0}
-                        max={5000}
-                        step={100}
-                    />
-                    <span style={{ fontSize: '10px', color: 'var(--text-muted)', marginTop: '4px', display: 'block' }}>
-                        Delay between DOM actions for human-like behavior. 0 = instant.
-                    </span>
+            <div className="card" style={{ marginBottom: '24px' }}>
+                <div className="card-header pb-4">
+                    <h3 className="card-title"><Zap size={18} /> Automation Behavior</h3>
+                    <p className="card-description">Configure how the extension interacts with pages.</p>
                 </div>
-                <div className="settings-field">
-                    <div
-                        className="settings-toggle"
-                        onClick={() => updateSetting('autoConsolidate', !settings.autoConsolidate)}
-                    >
+                <div className="card-content" style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+                    <div>
+                        <label className="label">Action Delay (ms)</label>
+                        <input
+                            type="number"
+                            className="input w-full"
+                            value={settings.actionDelay}
+                            onChange={e => updateSetting('actionDelay', parseInt(e.target.value) || 0)}
+                            min={0}
+                            max={5000}
+                            step={100}
+                        />
+                        <span style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '8px', display: 'block' }}>
+                            Delay between DOM actions for human-like behavior. 0 = instant.
+                        </span>
+                    </div>
+
+                    <div className="separator" style={{ margin: '0' }} />
+
+                    <div className="switch-wrapper">
                         <div>
-                            <label className="settings-label" style={{ marginBottom: 0, cursor: 'pointer' }}>
+                            <label className="label" onClick={() => updateSetting('autoConsolidate', !settings.autoConsolidate)} style={{ marginBottom: 4, cursor: 'pointer' }}>
                                 Auto Memory Consolidation
                             </label>
-                            <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>
+                            <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
                                 Automatically summarize long conversations into memory
                             </span>
                         </div>
-                        <div className={`toggle-switch ${settings.autoConsolidate ? 'active' : ''}`}>
-                            <div className="toggle-knob" />
-                        </div>
+                        <button
+                            type="button"
+                            className="switch"
+                            data-state={settings.autoConsolidate ? 'checked' : 'unchecked'}
+                            onClick={() => updateSetting('autoConsolidate', !settings.autoConsolidate)}
+                        >
+                            <span className="switch-thumb" />
+                        </button>
                     </div>
                 </div>
             </div>
 
             {/* About */}
-            <div className="settings-group">
-                <div className="settings-group-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}><Info size={18} /> About</div>
-                <div style={{ fontSize: '12px', color: 'var(--text-secondary)', lineHeight: '1.6' }}>
+            <div className="card" style={{ marginBottom: '24px' }}>
+                <div className="card-header pb-4">
+                    <h3 className="card-title"><Info size={18} /> About</h3>
+                </div>
+                <div className="card-content" style={{ fontSize: '13px', color: 'var(--text-secondary)', lineHeight: '1.6' }}>
                     <p><strong style={{ color: 'var(--text-primary)' }}>Do Nothing</strong> v1.0.0</p>
-                    <p style={{ marginTop: '4px' }}>
+                    <p style={{ marginTop: '8px' }}>
                         AI-powered Chrome extension that can do anything on the web.
                         Uses Google Gemini to understand pages and automate tasks through DOM interaction.
                     </p>
-                    <p style={{ marginTop: '8px', fontSize: '10px', color: 'var(--text-muted)' }}>
+                    <p style={{ marginTop: '12px', fontSize: '12px', color: 'var(--text-muted)' }}>
                         12 built-in skills · Memory system · DOM automation
                     </p>
                 </div>
@@ -177,9 +187,9 @@ export function SettingsPanel({ onApiKeyChange }: SettingsPanelProps) {
             <button
                 className="btn btn-primary"
                 onClick={handleSave}
-                style={{ width: '100%', padding: '10px', fontSize: '13px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}
+                style={{ width: '100%', height: '44px' }}
             >
-                {saved ? <><Check size={16} /> Saved!</> : 'Save Settings'}
+                {saved ? <><Check size={16} /> Saved Successfully</> : 'Save Settings'}
             </button>
         </div>
     );

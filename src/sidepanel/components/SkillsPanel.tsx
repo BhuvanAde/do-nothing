@@ -61,19 +61,19 @@ export function SkillsPanel({ currentUrl, onSelectSkill }: SkillsPanelProps) {
     })).filter(g => g.skills.length > 0);
 
     return (
-        <div className="skills-panel">
-            <div className="skills-header">
-                <h3 style={{ display: 'flex', alignItems: 'center', gap: '8px' }}><Zap size={20} /> Skills</h3>
-                <p>
+        <div className="flex-col gap-6 w-full max-w-4xl mx-auto" style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+            <div className="card-header px-0 pb-0" style={{ padding: '0 0 8px 0' }}>
+                <h3 className="card-title"><Zap size={20} /> Skills Library</h3>
+                <p className="card-description">
                     {relevantIds.length > 0
                         ? `${relevantIds.length} skill${relevantIds.length > 1 ? 's' : ''} match this page`
-                        : 'Select a skill to automate tasks'}
+                        : "Browse all available automation skills."}
                 </p>
             </div>
 
             {groupedSkills.map(group => (
-                <div key={group.category} className="skills-category">
-                    <div className="skills-category-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <div key={group.category} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '15px', fontWeight: '500', color: 'var(--text-primary)' }}>
                         {group.icon} {group.label}
                     </div>
                     <div className="skills-grid">
@@ -84,31 +84,36 @@ export function SkillsPanel({ currentUrl, onSelectSkill }: SkillsPanelProps) {
                             return (
                                 <div
                                     key={skill.id}
-                                    className={`skill-card ${isRelevant ? 'relevant' : ''}`}
+                                    className={`card skill-card`}
+                                    style={{ cursor: 'pointer', borderColor: isRelevant ? 'var(--text-primary)' : '' }}
                                     onClick={() => setExpandedSkill(isExpanded ? null : skill.id)}
                                 >
-                                    <div className="skill-card-header">
-                                        <div className="skill-icon">{skill.icon}</div>
-                                        <span className="skill-name">{skill.name}</span>
-                                        {isRelevant && <span className="skill-badge">match</span>}
-                                    </div>
-                                    <div className="skill-desc">{skill.description}</div>
-                                    {isExpanded && (
-                                        <div className="skill-prompts">
-                                            {skill.examplePrompts.map((prompt, i) => (
-                                                <button
-                                                    key={i}
-                                                    className="skill-prompt"
-                                                    onClick={(e) => {
-                                                        e.stopPropagation();
-                                                        onSelectSkill(skill.id, prompt);
-                                                    }}
-                                                >
-                                                    {prompt}
-                                                </button>
-                                            ))}
+                                    <div className="card-content" style={{ padding: '16px' }}>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '8px' }}>
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '15px', fontWeight: '500', color: 'var(--text-primary)' }}>
+                                                {skill.icon} <span>{skill.name}</span>
+                                            </div>
+                                            {isRelevant && <span className="badge badge-secondary" style={{ backgroundColor: 'var(--accent-glow)', color: 'var(--accent)' }}>match</span>}
                                         </div>
-                                    )}
+                                        <div style={{ fontSize: '13px', color: 'var(--text-secondary)', lineHeight: '1.5' }}>{skill.description}</div>
+                                        {isExpanded && (
+                                            <div className="skill-prompts">
+                                                {skill.examplePrompts.map((prompt, i) => (
+                                                    <button
+                                                        key={i}
+                                                        className="btn btn-secondary btn-sm"
+                                                        style={{ width: '100%', justifyContent: 'flex-start', textAlign: 'left', height: 'auto', padding: '8px 12px', whiteSpace: 'normal' }}
+                                                        onClick={(e) => {
+                                                            e.stopPropagation();
+                                                            onSelectSkill(skill.id, prompt);
+                                                        }}
+                                                    >
+                                                        {prompt}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        )}
+                                    </div>
                                 </div>
                             );
                         })}
@@ -117,9 +122,9 @@ export function SkillsPanel({ currentUrl, onSelectSkill }: SkillsPanelProps) {
             ))}
 
             {skills.length === 0 && (
-                <div className="empty-state">
-                    <span className="empty-state-icon"><Link size={32} /></span>
-                    <span className="empty-state-text">Loading skills...</span>
+                <div className="empty-state" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '48px 0', border: '1px dashed var(--border)', borderRadius: 'var(--radius-md)' }}>
+                    <span style={{ color: 'var(--text-muted)', marginBottom: '16px' }}><Link size={32} /></span>
+                    <span style={{ color: 'var(--text-muted)' }}>Loading skills...</span>
                 </div>
             )}
         </div>
