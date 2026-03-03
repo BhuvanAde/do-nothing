@@ -87,13 +87,25 @@ function findElement(selector: string): Element | null {
 function findElements(selector: string, limit = 20): Element[] {
     if (selector.startsWith('text:')) {
         const searchText = selector.slice(5).trim().toLowerCase();
-        const all = Array.from(document.body.querySelectorAll('*'));
-        return all
-            .filter(el => {
-                const text = el.textContent?.trim().toLowerCase() || '';
-                return text.includes(searchText);
-            })
-            .slice(0, limit);
+        const results: Element[] = [];
+        const walker = document.createTreeWalker(
+            document.body,
+            NodeFilter.SHOW_ELEMENT,
+            {
+                acceptNode: (node) => {
+                    const el = node as HTMLElement;
+                    const text = el.textContent?.trim().toLowerCase() || '';
+                    if (!text || !text.includes(searchText)) return NodeFilter.FILTER_SKIP;
+                    return NodeFilter.FILTER_ACCEPT;
+                },
+            }
+        );
+
+        let node: Node | null;
+        while ((node = walker.nextNode()) && results.length < limit) {
+            results.push(node as Element);
+        }
+        return results;
     }
 
     try {
@@ -159,60 +171,169 @@ async function simulateType(element: Element, text: string, clearFirst = true): 
     }
 }
 
-// DOM snapshot — simplified DOM tree focusing on interactive & visible elements
-function getSnapshot(root: Element = document.body, maxDepth = 5, currentDepth = 0): string {
-    if (currentDepth >= maxDepth) return '';
+// DOM snapshot — captures useful, visible structure with selector hints while controlling size.
+interface SnapshotState {
+    nodes: number;
+    chars: number;
+    truncated: boolean;
+}
 
-    const tag = root.tagName.toLowerCase();
-    const skipTags = ['script', 'style', 'noscript', 'svg', 'path', 'meta', 'link', 'br', 'hr'];
-    if (skipTags.includes(tag)) return '';
+const SNAPSHOT_MAX_NODES = 900;
+const SNAPSHOT_MAX_CHARS = 32000;
+const SNAPSHOT_MAX_CHILDREN = 40;
 
-    // Check visibility
-    try {
-        const style = window.getComputedStyle(root);
-        if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
-            return '';
-        }
-    } catch { /* ignore */ }
+function normalizeValue(value: string, maxLen = 80): string {
+    const compact = value.replace(/\s+/g, ' ').trim().replace(/"/g, "'");
+    if (compact.length <= maxLen) return compact;
+    return `${compact.slice(0, maxLen)}...`;
+}
 
-    const attrs: string[] = [];
-    const importantAttrs = ['id', 'class', 'href', 'src', 'type', 'name', 'placeholder',
-        'aria-label', 'role', 'value', 'title', 'alt', 'data-testid', 'for', 'action', 'method'];
-    for (const attr of importantAttrs) {
-        const val = root.getAttribute(attr);
-        if (val) {
-            const truncated = val.length > 80 ? val.slice(0, 80) + '...' : val;
-            attrs.push(`${attr}="${truncated}"`);
-        }
-    }
-
-    const attrStr = attrs.length > 0 ? ' ' + attrs.join(' ') : '';
-
-    // Get direct text content
-    const directText = Array.from(root.childNodes)
+function directText(el: Element, maxLen = 120): string {
+    return Array.from(el.childNodes)
         .filter(n => n.nodeType === Node.TEXT_NODE)
         .map(n => n.textContent?.trim())
         .filter(Boolean)
         .join(' ')
-        .slice(0, 100);
+        .slice(0, maxLen);
+}
 
-    const textStr = directText ? ` "${directText}"` : '';
+function selectorHint(el: Element): string {
+    const htmlEl = el as HTMLElement;
+    if (htmlEl.id) return `${el.tagName.toLowerCase()}#${normalizeValue(htmlEl.id, 40)}`;
 
-    const indent = '  '.repeat(currentDepth);
-    let result = `${indent}<${tag}${attrStr}>${textStr}\n`;
+    const name = htmlEl.getAttribute('name');
+    if (name) return `${el.tagName.toLowerCase()}[name="${normalizeValue(name, 30)}"]`;
 
-    // Recurse into children
-    const children = Array.from(root.children);
-    const maxChildren = 60;
-    for (const child of children.slice(0, maxChildren)) {
-        const childStr = getSnapshot(child, maxDepth, currentDepth + 1);
-        if (childStr) result += childStr;
+    const classes = (htmlEl.className || '')
+        .split(/\s+/)
+        .filter(Boolean)
+        .slice(0, 2)
+        .map(c => normalizeValue(c, 24));
+    if (classes.length > 0) return `${el.tagName.toLowerCase()}.${classes.join('.')}`;
+
+    return el.tagName.toLowerCase();
+}
+
+function isLikelyVisible(el: Element): boolean {
+    const htmlEl = el as HTMLElement;
+    if (htmlEl.hidden || htmlEl.getAttribute('aria-hidden') === 'true') return false;
+    try {
+        const style = window.getComputedStyle(el);
+        if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
+            return false;
+        }
+    } catch { /* ignore */ }
+    return true;
+}
+
+function isRelevantNode(el: Element): boolean {
+    const tag = el.tagName.toLowerCase();
+    const interactiveTags = ['a', 'button', 'input', 'textarea', 'select', 'option', 'label', 'form', 'summary'];
+    const structuralTags = ['main', 'nav', 'header', 'footer', 'section', 'article', 'aside', 'table', 'ul', 'ol', 'li'];
+    const headingTags = ['h1', 'h2', 'h3'];
+
+    if (interactiveTags.includes(tag) || structuralTags.includes(tag) || headingTags.includes(tag)) return true;
+
+    const role = el.getAttribute('role');
+    if (role && ['button', 'link', 'textbox', 'menuitem', 'tab', 'checkbox', 'dialog'].includes(role)) return true;
+
+    if (el.getAttribute('data-testid') || el.getAttribute('aria-label')) return true;
+
+    const text = directText(el, 180);
+    return text.length >= 3 && text.length <= 120;
+}
+
+function appendSnapshotLine(lines: string[], state: SnapshotState, line: string): void {
+    if (state.truncated) return;
+    if (state.chars + line.length + 1 > SNAPSHOT_MAX_CHARS) {
+        state.truncated = true;
+        return;
     }
-    if (children.length > maxChildren) {
-        result += `${indent}  ... (${children.length - maxChildren} more children)\n`;
+    lines.push(line);
+    state.chars += line.length + 1;
+}
+
+function walkSnapshot(
+    node: Element,
+    maxDepth: number,
+    depth: number,
+    state: SnapshotState,
+    lines: string[],
+): void {
+    if (state.truncated) {
+        return;
+    }
+    if (state.nodes >= SNAPSHOT_MAX_NODES) {
+        state.truncated = true;
+        return;
+    }
+    if (depth > maxDepth) return;
+
+    const tag = node.tagName.toLowerCase();
+    const skipTags = ['script', 'style', 'noscript', 'svg', 'path', 'meta', 'link', 'br', 'hr', 'iframe', 'canvas'];
+    if (skipTags.includes(tag)) return;
+    if (!isLikelyVisible(node)) return;
+
+    const includeNode = depth <= 2 || isRelevantNode(node);
+    const children = Array.from(node.children) as Element[];
+
+    if (includeNode) {
+        state.nodes++;
+
+        const attrs: string[] = [];
+        const importantAttrs = ['id', 'class', 'href', 'type', 'name', 'placeholder', 'aria-label', 'role', 'title', 'data-testid'];
+        for (const attr of importantAttrs) {
+            const val = node.getAttribute(attr);
+            if (!val) continue;
+
+            if (attr === 'class') {
+                const classes = val.split(/\s+/).filter(Boolean).slice(0, 3).join(' ');
+                if (classes) attrs.push(`class="${normalizeValue(classes, 60)}"`);
+                continue;
+            }
+
+            if (attr === 'href') {
+                attrs.push(`href="${normalizeValue(val.split('?')[0], 80)}"`);
+                continue;
+            }
+
+            attrs.push(`${attr}="${normalizeValue(val, 80)}"`);
+        }
+
+        attrs.push(`sel="${selectorHint(node)}"`);
+
+        const text = directText(node);
+        const textSuffix = text ? ` "${normalizeValue(text, 120)}"` : '';
+        const indent = '  '.repeat(depth);
+        appendSnapshotLine(lines, state, `${indent}<${tag}${attrs.length ? ` ${attrs.join(' ')}` : ''}>${textSuffix}`);
     }
 
-    return result;
+    const childLimit = depth <= 1 ? SNAPSHOT_MAX_CHILDREN * 2 : SNAPSHOT_MAX_CHILDREN;
+    let visited = 0;
+    for (const child of children) {
+        if (visited >= childLimit) break;
+        visited++;
+        walkSnapshot(child, maxDepth, depth + 1, state, lines);
+        if (state.truncated) break;
+    }
+
+    if (children.length > visited && includeNode && !state.truncated) {
+        const indent = '  '.repeat(depth);
+        appendSnapshotLine(lines, state, `${indent}  ... (${children.length - visited} more children)`);
+    }
+}
+
+function getSnapshot(root: Element = document.body, maxDepth = 5): string {
+    const state: SnapshotState = { nodes: 0, chars: 0, truncated: false };
+    const lines: string[] = [];
+
+    walkSnapshot(root, maxDepth, 0, state, lines);
+
+    if (state.truncated) {
+        lines.push('... (snapshot truncated for efficiency)');
+    }
+
+    return lines.join('\n');
 }
 
 // Highlight element with visual indicator

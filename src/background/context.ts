@@ -31,7 +31,8 @@ Use these selector patterns:
 3. If an element isn't found, try text: selectors or call dom_snapshot() for a fresh view
 4. For multi-step tasks, do them step by step, reporting progress
 5. If a selector fails, try alternatives before giving up
-6. Be concise in your text responses`;
+6. Be concise in your text responses
+7. If repeated tool attempts are not making progress, STOP calling tools and provide a best-effort synopsis + final answer`;
 
 export interface PageContext {
     url: string;

@@ -169,6 +169,106 @@ export interface AgentCallbacks {
     onStep: (step: string, status: 'start' | 'done' | 'error', detail?: string) => void;
 }
 
+interface ExecutedAction {
+    round: number;
+    name: string;
+    args: Record<string, any>;
+    result: string;
+}
+
+function mergeStreamChunk(current: string, chunk: string): string {
+    if (!chunk) return current;
+    if (!current) return chunk;
+    if (chunk.startsWith(current)) return chunk;
+    if (current.endsWith(chunk)) return current;
+
+    const maxOverlap = Math.min(current.length, chunk.length);
+    for (let i = maxOverlap; i > 0; i--) {
+        if (current.slice(-i) === chunk.slice(0, i)) {
+            return current + chunk.slice(i);
+        }
+    }
+    return current + chunk;
+}
+
+function appendRoundText(existing: string, addition: string): string {
+    const trimmed = addition.trim();
+    if (!trimmed) return existing;
+    return existing ? `${existing}\n\n${trimmed}` : trimmed;
+}
+
+function extractResponseParts(response: any): { functionCalls: FunctionCallPart[]; text: string } {
+    const candidate = response?.candidates?.[0];
+    if (!candidate?.content?.parts) {
+        return { functionCalls: [], text: '' };
+    }
+
+    const functionCalls: FunctionCallPart[] = [];
+    const textParts: string[] = [];
+
+    for (const part of candidate.content.parts as Part[]) {
+        if ('functionCall' in part && part.functionCall) {
+            functionCalls.push(part as FunctionCallPart);
+        }
+        if ('text' in part && part.text) {
+            textParts.push(part.text);
+        }
+    }
+
+    return { functionCalls, text: textParts.join('').trim() };
+}
+
+function truncate(text: string, maxLen = 500): string {
+    if (text.length <= maxLen) return text;
+    return `${text.slice(0, maxLen)}...`;
+}
+
+function safeStringify(value: unknown): string {
+    try {
+        return JSON.stringify(value);
+    } catch {
+        return String(value);
+    }
+}
+
+async function forceFinalAnswer(
+    genAI: GoogleGenerativeAI,
+    modelName: string,
+    systemPrompt: string,
+    userQuery: string,
+    accumulatedText: string,
+    actions: ExecutedAction[],
+): Promise<string> {
+    const summaryModel = genAI.getGenerativeModel({
+        model: modelName,
+        toolConfig: {
+            functionCallingConfig: { mode: FunctionCallingMode.NONE },
+        },
+        systemInstruction: `${systemPrompt}
+
+You must now provide a FINAL answer with NO tool calls. Return the best possible answer using available evidence.`,
+    });
+
+    const recentActions = actions
+        .slice(-20)
+        .map((a, i) => `${i + 1}. [round ${a.round}] ${a.name}(${truncate(safeStringify(a.args), 200)}) -> ${truncate(a.result, 300)}`)
+        .join('\n');
+
+    const prompt = [
+        'Tool-call loop limit was reached. Produce a best-effort final response now.',
+        `User request: ${userQuery}`,
+        accumulatedText ? `Draft response so far:\n${accumulatedText}` : 'Draft response so far: (none)',
+        recentActions ? `Recent action log:\n${recentActions}` : 'Recent action log: (none)',
+        'Output format:',
+        '1) Synopsis (what was done/found)',
+        '2) Direct answer to the user request',
+        '3) If blocked, one concise reason',
+    ].join('\n\n');
+
+    const result = await summaryModel.generateContent(prompt);
+    return result.response.text().trim();
+}
+
 /**
  * Core agent loop:
  * 1. Send user message (with DOM snapshot in context) to Gemini
@@ -179,6 +279,7 @@ export interface AgentCallbacks {
 export async function runAgent(
     systemPrompt: string,
     userMessage: string,
+    rawUserQuery: string,
     history: Array<{ role: string; content: string }>,
     executeDomAction: DOMActionCallback,
     callbacks: AgentCallbacks,
@@ -214,55 +315,75 @@ export async function runAgent(
 
     callbacks.onStep('llm', 'start', 'Sending to Gemini...');
 
-    let result = await chat.sendMessage(userMessage);
-    let response = result.response;
+    const sendTurn = async (
+        request: string | Part[],
+        currentAccumulatedText: string,
+    ): Promise<{ response: any; streamedText: string }> => {
+        try {
+            const streamResult = await chat.sendMessageStream(request);
+            let streamedText = '';
+            const baseText = currentAccumulatedText ? `${currentAccumulatedText}\n\n` : '';
+
+            for await (const chunk of streamResult.stream) {
+                let chunkText = '';
+                try {
+                    chunkText = chunk.text();
+                } catch {
+                    chunkText = '';
+                }
+                if (!chunkText) continue;
+
+                streamedText = mergeStreamChunk(streamedText, chunkText);
+                const roundPreview = streamedText.trim();
+                if (roundPreview) callbacks.onText(baseText + roundPreview);
+            }
+
+            const response = await streamResult.response;
+            return { response, streamedText: streamedText.trim() };
+        } catch (err) {
+            console.warn('[DoNothing] Streaming unavailable, falling back to non-streaming sendMessage()', err);
+            const fallback = await chat.sendMessage(request);
+            return { response: fallback.response, streamedText: '' };
+        }
+    };
+
+    let firstTurn = await sendTurn(userMessage, '');
+    let response = firstTurn.response;
+    let streamedRoundText = firstTurn.streamedText;
     let accumulatedText = '';
     let round = 0;
-    const maxRounds = 10;
+    const maxRounds = 20;
     let consecutiveErrors = 0;
     const maxConsecutiveErrors = 3;
+    const actionLog: ExecutedAction[] = [];
 
     // Step 3-5: Agent loop — execute function calls until we get a text response
     while (round < maxRounds) {
         round++;
 
-        // Extract function calls from the response
-        const candidate = response.candidates?.[0];
-        if (!candidate?.content?.parts) {
-            const reason = candidate?.finishReason || 'unknown';
+        const parsed = extractResponseParts(response);
+
+        if (!response?.candidates?.[0]?.content?.parts) {
+            const reason = response?.candidates?.[0]?.finishReason || 'unknown';
             console.warn(`[DoNothing] No parts in response, reason: ${reason}`);
             break;
         }
 
-        const functionCalls: FunctionCallPart[] = [];
-        const textParts: string[] = [];
-
-        for (const part of candidate.content.parts) {
-            if ('functionCall' in part && part.functionCall) {
-                functionCalls.push(part as FunctionCallPart);
-            }
-            if ('text' in part && part.text) {
-                textParts.push(part.text);
-            }
-        }
-
         // If there's text, append and send to the UI
-        if (textParts.length > 0) {
-            const thisRoundText = textParts.join('').trim();
-            if (thisRoundText) {
-                accumulatedText += (accumulatedText ? '\n\n' : '') + thisRoundText;
-                callbacks.onText(accumulatedText);
-            }
+        const thisRoundText = streamedRoundText || parsed.text;
+        if (thisRoundText) {
+            accumulatedText = appendRoundText(accumulatedText, thisRoundText);
+            callbacks.onText(accumulatedText);
         }
 
         callbacks.onStep('llm', 'done',
-            functionCalls.length > 0
-                ? `${functionCalls.length} action(s) to execute`
+            parsed.functionCalls.length > 0
+                ? `${parsed.functionCalls.length} action(s) to execute`
                 : 'Response ready'
         );
 
         // No function calls = we're done
-        if (functionCalls.length === 0) {
+        if (parsed.functionCalls.length === 0) {
             break;
         }
 
@@ -278,14 +399,14 @@ export async function runAgent(
         // Execute function calls and collect responses
         const functionResponses: FunctionResponsePart[] = [];
 
-        for (let i = 0; i < functionCalls.length; i++) {
-            const fc = functionCalls[i].functionCall;
+        for (let i = 0; i < parsed.functionCalls.length; i++) {
+            const fc = parsed.functionCalls[i].functionCall;
             const name = fc.name;
             const args = (fc.args || {}) as Record<string, any>;
             const label = name.replace('dom_', '').replace(/_/g, ' ');
 
             callbacks.onToolCall(name, args);
-            callbacks.onStep('action', 'start', `${label} (${i + 1}/${functionCalls.length})`);
+            callbacks.onStep('action', 'start', `${label} (${i + 1}/${parsed.functionCalls.length})`);
 
             let actionResult: string;
             try {
@@ -309,6 +430,14 @@ export async function runAgent(
                 consecutiveErrors++;
             }
 
+            actionLog.push({
+                round,
+                name,
+                args,
+                result: truncate(actionResult, 700),
+            });
+            if (actionLog.length > 100) actionLog.shift();
+
             callbacks.onToolResult(name, actionResult);
 
             functionResponses.push({
@@ -322,23 +451,47 @@ export async function runAgent(
         // Send function responses back to Gemini (ChatSession handles the format)
         callbacks.onStep('llm', 'start', `Round ${round + 1} — processing results...`);
 
-        result = await chat.sendMessage(functionResponses as any as Part[]);
-        response = result.response;
+        const nextTurn = await sendTurn(functionResponses as any as Part[], accumulatedText);
+        response = nextTurn.response;
+        streamedRoundText = nextTurn.streamedText;
     }
 
     // Extract final text if not already set across rounds
     if (!accumulatedText) {
-        const candidate = response.candidates?.[0];
-        if (candidate?.content?.parts) {
-            accumulatedText = candidate.content.parts
-                .filter((p: Part) => 'text' in p && p.text)
-                .map((p: any) => p.text)
-                .join('');
+        const parsed = extractResponseParts(response);
+        if (parsed.text) {
+            accumulatedText = appendRoundText(accumulatedText, parsed.text);
         }
     }
 
-    if (!accumulatedText && round >= maxRounds) {
-        accumulatedText = `Reached max rounds (${maxRounds}). Task may be incomplete.`;
+    const finalParsed = extractResponseParts(response);
+    const shouldForceFinal = round >= maxRounds && (finalParsed.functionCalls.length > 0 || !accumulatedText);
+
+    if (shouldForceFinal) {
+        callbacks.onStep('llm', 'start', `Reached ${maxRounds} rounds. Forcing final synopsis...`);
+        try {
+            const forced = await forceFinalAnswer(
+                genAI,
+                settings.model,
+                systemPrompt,
+                rawUserQuery || userMessage,
+                accumulatedText,
+                actionLog
+            );
+            if (forced) {
+                accumulatedText = appendRoundText(
+                    accumulatedText,
+                    `⚠️ Reached max tool rounds (${maxRounds}). Finalized with best-effort synthesis.\n\n${forced}`
+                );
+            }
+            callbacks.onStep('llm', 'done', 'Final synopsis ready');
+        } catch (err) {
+            console.warn('[DoNothing] Forced final synthesis failed:', err);
+            if (!accumulatedText) {
+                accumulatedText = `Reached max rounds (${maxRounds}). I could not complete all actions, but I also could not synthesize a final answer.`;
+            }
+            callbacks.onStep('llm', 'error', 'Final synopsis failed');
+        }
     }
 
     if (!accumulatedText) {

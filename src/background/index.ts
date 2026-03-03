@@ -204,6 +204,7 @@ async function handleMessage(message: any): Promise<unknown> {
                 const response = await runAgent(
                     systemPrompt,
                     userContent,
+                    message.content,
                     history,
                     (action, args) => executeDomAction(targetTabId, action, args),
                     {
