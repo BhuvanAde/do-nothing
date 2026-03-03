@@ -61,72 +61,84 @@ export function SkillsPanel({ currentUrl, onSelectSkill }: SkillsPanelProps) {
     })).filter(g => g.skills.length > 0);
 
     return (
-        <div className="flex-col gap-6 w-full max-w-4xl mx-auto" style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-            <div className="card-header px-0 pb-0" style={{ padding: '0 0 8px 0' }}>
-                <h3 className="card-title"><Zap size={20} /> Skills Library</h3>
-                <p className="card-description">
-                    {relevantIds.length > 0
-                        ? `${relevantIds.length} skill${relevantIds.length > 1 ? 's' : ''} match this page`
-                        : "Browse all available automation skills."}
-                </p>
-            </div>
-
-            {groupedSkills.map(group => (
-                <div key={group.category} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '15px', fontWeight: '500', color: 'var(--text-primary)' }}>
-                        {group.icon} {group.label}
+        <div className="dashboard-sections w-full max-w-3xl mx-auto">
+            <div className="dashboard-section">
+                <div className="dashboard-section-header" id="skills-library">
+                    <div className="dashboard-section-header-leading-items">
+                        <div className="dashboard-section-header-label"><Zap size={16} /> Skills Library</div>
+                        <div className="dashboard-section-header-description">
+                            {relevantIds.length > 0
+                                ? `${relevantIds.length} skill${relevantIds.length > 1 ? 's' : ''} match this page`
+                                : "Browse all available automation skills."}
+                        </div>
                     </div>
-                    <div className="skills-grid">
-                        {group.skills.map(skill => {
-                            const isRelevant = relevantIds.includes(skill.id);
-                            const isExpanded = expandedSkill === skill.id;
+                </div>
 
-                            return (
-                                <div
-                                    key={skill.id}
-                                    className={`card skill-card`}
-                                    style={{ cursor: 'pointer', borderColor: isRelevant ? 'var(--text-primary)' : '' }}
-                                    onClick={() => setExpandedSkill(isExpanded ? null : skill.id)}
-                                >
-                                    <div className="card-content" style={{ padding: '16px' }}>
-                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '8px' }}>
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '15px', fontWeight: '500', color: 'var(--text-primary)' }}>
-                                                {skill.icon} <span>{skill.name}</span>
+                <div className="dashboard-section-list">
+                    {groupedSkills.map((group, groupIndex) => (
+                        <div key={group.category} className="dashboard-subSection" style={{ marginTop: groupIndex > 0 ? '32px' : '0' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '14px', fontWeight: '600', color: 'var(--text-secondary)', marginBottom: '12px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                                {group.icon} {group.label}
+                            </div>
+                            <div className="dashboard-subSection-list">
+                                {group.skills.map(skill => {
+                                    const isRelevant = relevantIds.includes(skill.id);
+                                    const isExpanded = expandedSkill === skill.id;
+
+                                    return (
+                                        <div key={skill.id} className="dashboard-cell align-top" style={{ cursor: 'pointer' }} onClick={() => setExpandedSkill(isExpanded ? null : skill.id)}>
+                                            <div className="dashboard-cell-divider"></div>
+                                            <div className="dashboard-cell-leading-items">
+                                                <div className="dashboard-cell-content">
+                                                    <div className="dashboard-cell-label" style={{ color: isRelevant ? 'var(--accent)' : 'var(--text-primary)' }}>
+                                                        {skill.icon} {skill.name}
+                                                    </div>
+                                                    <div className="dashboard-cell-description">{skill.description}</div>
+                                                    {isExpanded && (
+                                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '12px', paddingLeft: '24px', borderLeft: '2px solid var(--border)' }}>
+                                                            {skill.examplePrompts.map((prompt, i) => (
+                                                                <button
+                                                                    key={i}
+                                                                    className="dashboard-outline-button"
+                                                                    style={{ justifyContent: 'flex-start', textAlign: 'left', height: 'auto', whiteSpace: 'normal', color: 'var(--text-secondary)' }}
+                                                                    onClick={(e) => {
+                                                                        e.stopPropagation();
+                                                                        onSelectSkill(skill.id, prompt);
+                                                                    }}
+                                                                >
+                                                                    "{prompt}"
+                                                                </button>
+                                                            ))}
+                                                        </div>
+                                                    )}
+                                                </div>
                                             </div>
-                                            {isRelevant && <span className="badge badge-secondary" style={{ backgroundColor: 'var(--accent-glow)', color: 'var(--accent)' }}>match</span>}
+                                            <div className="dashboard-cell-trailing-items">
+                                                {isRelevant && <span style={{ fontSize: '11px', fontWeight: 'bold', textTransform: 'uppercase', color: 'var(--accent)', backgroundColor: 'var(--accent-glow)', padding: '2px 6px', borderRadius: '4px' }}>Relevant</span>}
+                                            </div>
                                         </div>
-                                        <div style={{ fontSize: '13px', color: 'var(--text-secondary)', lineHeight: '1.5' }}>{skill.description}</div>
-                                        {isExpanded && (
-                                            <div className="skill-prompts">
-                                                {skill.examplePrompts.map((prompt, i) => (
-                                                    <button
-                                                        key={i}
-                                                        className="btn btn-secondary btn-sm"
-                                                        style={{ width: '100%', justifyContent: 'flex-start', textAlign: 'left', height: 'auto', padding: '8px 12px', whiteSpace: 'normal' }}
-                                                        onClick={(e) => {
-                                                            e.stopPropagation();
-                                                            onSelectSkill(skill.id, prompt);
-                                                        }}
-                                                    >
-                                                        {prompt}
-                                                    </button>
-                                                ))}
-                                            </div>
-                                        )}
+                                    );
+                                })}
+                            </div>
+                        </div>
+                    ))}
+
+                    {skills.length === 0 && (
+                        <div className="dashboard-subSection">
+                            <div className="dashboard-subSection-list">
+                                <div className="dashboard-cell align-top">
+                                    <div className="dashboard-cell-divider"></div>
+                                    <div className="dashboard-cell-leading-items">
+                                        <div className="dashboard-cell-content">
+                                            <div className="dashboard-cell-label"><Link size={16} /> Loading skills...</div>
+                                        </div>
                                     </div>
                                 </div>
-                            );
-                        })}
-                    </div>
+                            </div>
+                        </div>
+                    )}
                 </div>
-            ))}
-
-            {skills.length === 0 && (
-                <div className="empty-state" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '48px 0', border: '1px dashed var(--border)', borderRadius: 'var(--radius-md)' }}>
-                    <span style={{ color: 'var(--text-muted)', marginBottom: '16px' }}><Link size={32} /></span>
-                    <span style={{ color: 'var(--text-muted)' }}>Loading skills...</span>
-                </div>
-            )}
+            </div>
         </div>
     );
 }

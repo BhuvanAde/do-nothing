@@ -65,132 +65,170 @@ export function SettingsPanel({ onApiKeyChange }: SettingsPanelProps) {
     }
 
     return (
-        <div className="flex-col gap-6 w-full max-w-2xl mx-auto">
-            {/* API Key */}
-            <div className="card" style={{ marginBottom: '24px' }}>
-                <div className="card-header pb-4">
-                    <h3 className="card-title"><Key size={18} /> API Configuration</h3>
-                    <p className="card-description">Manage your Gemini API key securely in local storage.</p>
-                </div>
-                <div className="card-content">
-                    <label className="label">Gemini API Key</label>
-                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                        <input
-                            type={showApiKey ? 'text' : 'password'}
-                            className="input flex-1"
-                            value={settings.apiKey}
-                            onChange={e => updateSetting('apiKey', e.target.value)}
-                            placeholder="Enter your Gemini API key..."
-                        />
+        <div className="dashboard-sections w-full max-w-3xl mx-auto">
+            {/* General Settings Section */}
+            <div className="dashboard-section">
+                <div className="dashboard-section-header" id="api-configuration">
+                    <div className="dashboard-section-header-leading-items">
+                        <div className="dashboard-section-header-label"><Key size={16} /> API Configuration</div>
+                        <div className="dashboard-section-header-description">Manage your Gemini API key securely in local storage.</div>
+                    </div>
+                    <div className="dashboard-section-header-trailing-items">
                         <button
-                            className="btn btn-secondary btn-sm"
-                            onClick={() => setShowApiKey(!showApiKey)}
+                            className="dashboard-outline-button"
+                            onClick={handleSave}
                         >
-                            {showApiKey ? <EyeOff size={16} /> : <Eye size={16} />}
+                            {saved ? <span style={{ display: 'flex', alignItems: 'center', gap: 6, color: 'var(--success)' }}><Check size={14} /> Saved</span> : 'Save Config'}
                         </button>
                     </div>
-                    <span style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '8px', display: 'block' }}>
-                        Get your key from{' '}
-                        <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener" style={{ color: 'var(--accent)', textDecoration: 'underline' }}>
-                            Google AI Studio
-                        </a>
-                    </span>
                 </div>
-            </div>
+                <div className="dashboard-section-list">
+                    <div className="dashboard-subSection">
+                        <div className="dashboard-subSection-list">
+                            <div className="dashboard-cell align-top">
+                                <div className="dashboard-cell-divider"></div>
+                                <div className="dashboard-cell-leading-items">
+                                    <div className="dashboard-cell-content">
+                                        <div className="dashboard-cell-label">Gemini API Key</div>
+                                        <div className="dashboard-cell-description">
+                                            Get your key from{' '}
+                                            <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener" style={{ color: 'var(--accent)', textDecoration: 'underline' }}>
+                                                Google AI Studio
+                                            </a>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div className="dashboard-cell-trailing-items">
+                                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                                        <input
+                                            type={showApiKey ? 'text' : 'password'}
+                                            className="dashboard-cell-input"
+                                            value={settings.apiKey}
+                                            onChange={e => updateSetting('apiKey', e.target.value)}
+                                            placeholder="Enter your API key..."
+                                        />
+                                        <button
+                                            className="dashboard-outline-button"
+                                            style={{ padding: '6px' }}
+                                            onClick={() => setShowApiKey(!showApiKey)}
+                                            title={showApiKey ? 'Hide' : 'Show'}
+                                        >
+                                            {showApiKey ? <EyeOff size={14} /> : <Eye size={14} />}
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
 
-            {/* Model Selection */}
-            <div className="card" style={{ marginBottom: '24px' }}>
-                <div className="card-header pb-4">
-                    <h3 className="card-title"><Bot size={18} /> Model Strategy</h3>
-                    <p className="card-description">Choose which underlying Gemini model to use for automation.</p>
-                </div>
-                <div className="card-content">
-                    <label className="label">Gemini Model</label>
-                    <select
-                        className="select w-full"
-                        value={settings.model}
-                        onChange={e => updateSetting('model', e.target.value)}
-                    >
-                        {MODELS.map(m => (
-                            <option key={m.id} value={m.id}>
-                                {m.name} — {m.desc}
-                            </option>
-                        ))}
-                    </select>
-                </div>
-            </div>
-
-            {/* Automation */}
-            <div className="card" style={{ marginBottom: '24px' }}>
-                <div className="card-header pb-4">
-                    <h3 className="card-title"><Zap size={18} /> Automation Behavior</h3>
-                    <p className="card-description">Configure how the extension interacts with pages.</p>
-                </div>
-                <div className="card-content" style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-                    <div>
-                        <label className="label">Action Delay (ms)</label>
-                        <input
-                            type="number"
-                            className="input w-full"
-                            value={settings.actionDelay}
-                            onChange={e => updateSetting('actionDelay', parseInt(e.target.value) || 0)}
-                            min={0}
-                            max={5000}
-                            step={100}
-                        />
-                        <span style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '8px', display: 'block' }}>
-                            Delay between DOM actions for human-like behavior. 0 = instant.
-                        </span>
-                    </div>
-
-                    <div className="separator" style={{ margin: '0' }} />
-
-                    <div className="switch-wrapper">
-                        <div>
-                            <label className="label" onClick={() => updateSetting('autoConsolidate', !settings.autoConsolidate)} style={{ marginBottom: 4, cursor: 'pointer' }}>
-                                Auto Memory Consolidation
-                            </label>
-                            <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                                Automatically summarize long conversations into memory
-                            </span>
+                            <div className="dashboard-cell align-top">
+                                <div className="dashboard-cell-divider"></div>
+                                <div className="dashboard-cell-leading-items">
+                                    <div className="dashboard-cell-content">
+                                        <div className="dashboard-cell-label">Model Strategy</div>
+                                        <div className="dashboard-cell-description">Choose underlying Gemini model.</div>
+                                    </div>
+                                </div>
+                                <div className="dashboard-cell-trailing-items">
+                                    <select
+                                        className="dashboard-cell-input"
+                                        style={{ height: 'auto', padding: '6px 12px' }}
+                                        value={settings.model}
+                                        onChange={e => updateSetting('model', e.target.value)}
+                                    >
+                                        {MODELS.map(m => (
+                                            <option key={m.id} value={m.id}>
+                                                {m.name}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+                            </div>
                         </div>
-                        <button
-                            type="button"
-                            className="switch"
-                            data-state={settings.autoConsolidate ? 'checked' : 'unchecked'}
-                            onClick={() => updateSetting('autoConsolidate', !settings.autoConsolidate)}
-                        >
-                            <span className="switch-thumb" />
-                        </button>
                     </div>
                 </div>
             </div>
 
-            {/* About */}
-            <div className="card" style={{ marginBottom: '24px' }}>
-                <div className="card-header pb-4">
-                    <h3 className="card-title"><Info size={18} /> About</h3>
+            {/* Automation Section */}
+            <div className="dashboard-section">
+                <div className="dashboard-section-header" id="automation-behavior">
+                    <div className="dashboard-section-header-leading-items">
+                        <div className="dashboard-section-header-label"><Zap size={16} /> Automation Behavior</div>
+                        <div className="dashboard-section-header-description">Configure DOM interaction and agent limits.</div>
+                    </div>
                 </div>
-                <div className="card-content" style={{ fontSize: '13px', color: 'var(--text-secondary)', lineHeight: '1.6' }}>
-                    <p><strong style={{ color: 'var(--text-primary)' }}>Do Nothing</strong> v1.0.0</p>
-                    <p style={{ marginTop: '8px' }}>
-                        AI-powered Chrome extension that can do anything on the web.
-                        Uses Google Gemini to understand pages and automate tasks through DOM interaction.
-                    </p>
-                    <p style={{ marginTop: '12px', fontSize: '12px', color: 'var(--text-muted)' }}>
-                        12 built-in skills · Memory system · DOM automation
-                    </p>
+                <div className="dashboard-section-list">
+                    <div className="dashboard-subSection">
+                        <div className="dashboard-subSection-list">
+                            <div className="dashboard-cell align-top">
+                                <div className="dashboard-cell-divider"></div>
+                                <div className="dashboard-cell-leading-items">
+                                    <div className="dashboard-cell-content">
+                                        <div className="dashboard-cell-label">Action Delay (ms)</div>
+                                        <div className="dashboard-cell-description">Delay between DOM actions for human-like behavior.</div>
+                                    </div>
+                                </div>
+                                <div className="dashboard-cell-trailing-items">
+                                    <input
+                                        type="number"
+                                        className="dashboard-cell-input"
+                                        style={{ width: '100px' }}
+                                        value={settings.actionDelay}
+                                        onChange={e => updateSetting('actionDelay', parseInt(e.target.value) || 0)}
+                                        min={0}
+                                        max={5000}
+                                        step={100}
+                                    />
+                                </div>
+                            </div>
+
+                            <div className="dashboard-cell align-top">
+                                <div className="dashboard-cell-divider"></div>
+                                <div className="dashboard-cell-leading-items">
+                                    <div className="dashboard-cell-content">
+                                        <div className="dashboard-cell-label">Auto Memory Consolidation</div>
+                                        <div className="dashboard-cell-description">Automatically summarize long conversations into memory.</div>
+                                    </div>
+                                </div>
+                                <div className="dashboard-cell-trailing-items">
+                                    <button
+                                        type="button"
+                                        className="switch"
+                                        data-state={settings.autoConsolidate ? 'checked' : 'unchecked'}
+                                        onClick={() => updateSetting('autoConsolidate', !settings.autoConsolidate)}
+                                    >
+                                        <span className="switch-thumb" />
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
                 </div>
             </div>
 
-            {/* Save Button */}
-            <button
-                className="btn btn-primary"
-                onClick={handleSave}
-                style={{ width: '100%', height: '44px' }}
-            >
-                {saved ? <><Check size={16} /> Saved Successfully</> : 'Save Settings'}
-            </button>
+            {/* About Section */}
+            <div className="dashboard-section">
+                <div className="dashboard-section-header" id="about-extension">
+                    <div className="dashboard-section-header-leading-items">
+                        <div className="dashboard-section-header-label"><Info size={16} /> Extension Info</div>
+                    </div>
+                </div>
+                <div className="dashboard-section-list">
+                    <div className="dashboard-subSection">
+                        <div className="dashboard-subSection-list">
+                            <div className="dashboard-cell align-top">
+                                <div className="dashboard-cell-divider"></div>
+                                <div className="dashboard-cell-leading-items">
+                                    <div className="dashboard-cell-content">
+                                        <div className="dashboard-cell-label">Do Nothing v1.0.0</div>
+                                        <div className="dashboard-cell-description">
+                                            AI-powered Chrome extension that uses Google Gemini to automate tasks through DOM interaction. Features 12 built-in skills and a local memory system.
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
         </div>
     );
 }
