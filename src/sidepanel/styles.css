@@ -1270,3 +1270,228 @@ button {
 .pplx-step-wrapper:hover .pplx-step-text {
     color: var(--text-primary);
 }
+
+/* -------------------------
+   Memory Panel (Modern UI)
+--------------------------- */
+.memory-layout {
+    display: flex;
+    flex-direction: column;
+    gap: 32px;
+    width: 100%;
+}
+
+.memory-header {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.memory-title {
+    font-size: 24px;
+    font-weight: 400;
+    color: var(--text-primary);
+    margin: 0;
+}
+
+.memory-desc {
+    font-size: 14px;
+    color: var(--text-secondary);
+    margin: 0;
+}
+
+.memory-stats-grid {
+    display: flex;
+    gap: 16px;
+    align-items: stretch;
+}
+
+.memory-stat-card {
+    flex: 1;
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    position: relative;
+    overflow: hidden;
+}
+
+.memory-stat-card::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 2px;
+    background: linear-gradient(90deg, var(--text-secondary), transparent);
+    opacity: 0.5;
+}
+
+.memory-stat-label {
+    font-size: 13px;
+    color: var(--text-muted);
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.memory-stat-value {
+    font-size: 28px;
+    font-weight: 300;
+    color: var(--text-primary);
+    line-height: 1;
+}
+
+/* Base sections within Memory layout */
+.memory-section {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.memory-section-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+.memory-section-title {
+    font-size: 16px;
+    font-weight: 500;
+    color: var(--text-primary);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.memory-box {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: 24px;
+    min-height: 200px;
+    font-size: 14px;
+    line-height: 1.6;
+    color: var(--text-primary);
+    position: relative;
+}
+
+.memory-textarea {
+    width: 100%;
+    min-height: 200px;
+    background: transparent;
+    border: none;
+    resize: vertical;
+    color: var(--text-primary);
+    font-family: 'SF Mono', 'Fira Code', monospace;
+    font-size: 13px;
+    line-height: 1.6;
+    outline: none;
+    white-space: pre-wrap;
+    word-break: break-word;
+    word-wrap: break-word;
+    overflow-y: auto;
+    overflow-x: hidden;
+}
+
+.memory-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    height: 100%;
+    color: var(--text-muted);
+    gap: 12px;
+    padding: 32px 0;
+    text-align: center;
+}
+
+/* History List Area */
+.memory-history-toolbar {
+    display: flex;
+    gap: 12px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: 6px 12px;
+    align-items: center;
+}
+
+.memory-history-input {
+    background: transparent;
+    border: none;
+    color: var(--text-primary);
+    font-size: 13px;
+    outline: none;
+    width: 200px;
+}
+
+.memory-history-input::placeholder {
+    color: var(--text-muted);
+}
+
+.memory-timeline {
+    display: flex;
+    flex-direction: column;
+    position: relative;
+    padding-left: 20px;
+}
+
+.memory-timeline::before {
+    content: '';
+    position: absolute;
+    top: 8px;
+    bottom: 0;
+    left: 5px;
+    width: 2px;
+    background-color: var(--border);
+}
+
+.memory-timeline-item {
+    position: relative;
+    padding-bottom: 24px;
+}
+
+.memory-timeline-item:last-child {
+    padding-bottom: 0;
+}
+
+.memory-timeline-dot {
+    position: absolute;
+    left: -20px;
+    top: 6px;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background-color: var(--bg-primary);
+    border: 2px solid var(--text-secondary);
+    z-index: 1;
+}
+
+.memory-timeline-content {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: 16px;
+}
+
+.memory-timeline-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    margin-bottom: 8px;
+}
+
+.memory-timeline-body {
+    font-size: 14px;
+    color: var(--text-primary);
+    line-height: 1.5;
+}
