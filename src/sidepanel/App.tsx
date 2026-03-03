@@ -3,9 +3,10 @@ import { ChatPanel } from './components/ChatPanel';
 import { SkillsPanel } from './components/SkillsPanel';
 import { MemoryPanel } from './components/MemoryPanel';
 import { SettingsPanel } from './components/SettingsPanel';
-import { MessageSquare, Zap, Brain, Settings } from 'lucide-react';
+import { HistoryPanel } from './components/HistoryPanel';
+import { MessageSquare, Zap, Brain, Settings, History } from 'lucide-react';
 
-type Tab = 'chat' | 'skills' | 'memory' | 'settings';
+type Tab = 'chat' | 'skills' | 'history' | 'memory' | 'settings';
 
 interface ChatMessage {
     id: string;
@@ -16,7 +17,7 @@ interface ChatMessage {
     toolCalls?: Array<{ name: string; args: Record<string, unknown>; status: string; result?: string }>;
 }
 
-interface Session {
+export interface Session {
     id: string;
     messages: ChatMessage[];
     createdAt: string;
@@ -281,6 +282,7 @@ export function App() {
     const tabs: Array<{ id: Tab; icon: React.ReactNode; label: string }> = [
         { id: 'chat', icon: <MessageSquare size={16} />, label: 'Chat' },
         { id: 'skills', icon: <Zap size={16} />, label: 'Skills' },
+        { id: 'history', icon: <History size={16} />, label: 'History' },
         { id: 'memory', icon: <Brain size={16} />, label: 'Memory' },
         { id: 'settings', icon: <Settings size={16} />, label: 'Settings' },
     ];
@@ -324,6 +326,17 @@ export function App() {
                         <SkillsPanel
                             currentUrl={currentUrl}
                             onSelectSkill={handleSkillSelect}
+                        />
+                    </div>
+                )}
+                {activeTab === 'history' && (
+                    <div className="scroll-panel">
+                        <HistoryPanel
+                            onLoadSession={async (sessionId) => {
+                                await chrome.runtime.sendMessage({ type: 'SET_ACTIVE_SESSION', sessionId });
+                                await loadSession();
+                                setActiveTab('chat');
+                            }}
                         />
                     </div>
                 )}

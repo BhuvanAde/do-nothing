@@ -460,6 +460,7 @@ async function handleMessage(message: any): Promise<unknown> {
         // ═══════════════════════════════════════════════════════
         case 'GET_SESSIONS': return { sessions: sessionManager.listSessions() };
         case 'GET_ACTIVE_SESSION': return { session: sessionManager.getActive() };
+        case 'SET_ACTIVE_SESSION': { sessionManager.setActive(message.sessionId); return { success: true }; }
         case 'NEW_SESSION': return { session: await sessionManager.newSession() };
         case 'DELETE_SESSION': { await sessionManager.deleteSession(message.sessionId); return { success: true }; }
 
