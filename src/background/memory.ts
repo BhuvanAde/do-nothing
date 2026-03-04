@@ -64,7 +64,7 @@ export class MemoryStore {
         messages: Array<{ role: string; content: string; timestamp?: string }>,
         generateFn: (prompt: string) => Promise<string>
     ): Promise<boolean> {
-        if (messages.length < 10) return true;
+        if (messages.length < 2) return true;
 
         const lines = messages
             .filter(m => m.content)

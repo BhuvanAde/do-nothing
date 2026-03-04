@@ -424,7 +424,7 @@ async function handleMessage(message: any): Promise<unknown> {
 
                 // Auto-consolidate memory
                 const settings = await getSettings();
-                if (settings.autoConsolidate && session.messages.length > 30) {
+                if (settings.autoConsolidate && session.messages.length >= 4) {
                     memoryStore.consolidate(
                         session.messages.map(m => ({ role: m.role, content: m.content, timestamp: m.timestamp })),
                         simpleGenerate

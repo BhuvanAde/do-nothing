@@ -1,4 +1,4 @@
-/* Do Nothing — Perplexity Minimal Style */
+
 
 :root {
     --bg-primary: #191a1a;
@@ -1359,7 +1359,7 @@ button {
 }
 
 /* -------------------------
-   Processing Pipeline (Perplexity Style)
+   Processing Pipeline
 --------------------------- */
 .activity-log-shell {
     margin-bottom: 24px;

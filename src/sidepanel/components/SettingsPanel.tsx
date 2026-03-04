@@ -195,23 +195,47 @@ export function SettingsPanel({ onApiKeyChange }: SettingsPanelProps) {
                 zIndex: 10,
                 pointerEvents: 'none'
             }}>
-                <button
-                    className={`btn ${saved ? 'btn-secondary' : 'btn-primary'}`}
-                    style={{
-                        pointerEvents: 'auto',
-                        width: '100%',
-                        maxWidth: '768px',
-                        height: '48px',
-                        fontSize: '15px',
-                        boxShadow: 'var(--shadow-md)',
-                        borderColor: saved ? 'var(--success)' : undefined,
-                        color: saved ? 'var(--success)' : undefined
-                    }}
-                    onClick={handleSave}
-                    disabled={saved}
-                >
-                    {saved ? <><Check size={18} /> Settings Applied</> : 'Save Settings'}
-                </button>
+                <div style={{ display: 'flex', gap: '8px', width: '100%', maxWidth: '768px', pointerEvents: 'auto' }}>
+                    <button
+                        className={`btn ${saved ? 'btn-secondary' : 'btn-primary'}`}
+                        style={{
+                            flex: 1,
+                            height: '48px',
+                            fontSize: '15px',
+                            boxShadow: 'var(--shadow-md)',
+                            borderColor: saved ? 'var(--success)' : undefined,
+                            color: saved ? 'var(--success)' : undefined
+                        }}
+                        onClick={handleSave}
+                        disabled={saved}
+                    >
+                        {saved ? <><Check size={18} /> Settings Applied</> : 'Save Settings'}
+                    </button>
+                    <button
+                        style={{
+                            height: '48px',
+                            width: '48px',
+                            padding: 0,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            flexShrink: 0,
+                            border: 'none',
+                            borderRadius: 'var(--radius-md)',
+                            background: '#5F7FFF',
+                            cursor: 'pointer',
+                            transition: 'box-shadow 0.15s ease, transform 0.15s ease',
+                            boxShadow: '0 2px 8px rgba(95,127,255,0.3)',
+                            fontSize: '20px',
+                        }}
+                        title="Buy me a coffee"
+                        onMouseEnter={e => { e.currentTarget.style.boxShadow = '0 4px 14px rgba(95,127,255,0.5)'; e.currentTarget.style.transform = 'scale(1.05)'; }}
+                        onMouseLeave={e => { e.currentTarget.style.boxShadow = '0 2px 8px rgba(95,127,255,0.3)'; e.currentTarget.style.transform = 'scale(1)'; }}
+                        onClick={() => window.open('https://buymeacoffee.com/bhuvan_ade', '_blank')}
+                    >
+                        ☕
+                    </button>
+                </div>
             </div>
         </div>
     );
