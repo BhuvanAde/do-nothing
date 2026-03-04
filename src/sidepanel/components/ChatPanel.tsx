@@ -1,8 +1,9 @@
 import React, { useRef, useEffect, useState } from 'react';
 import type { PipelineStep } from '../App';
 import { AnimatePresence, motion } from 'framer-motion';
-import { FileText, BarChart, Link, Mail, Check, X, Loader2, User, Bot, ChevronUp, ChevronDown } from 'lucide-react';
+import { FileText, BarChart, Link, Mail, Check, X, Loader2, User, ChevronUp, ChevronDown } from 'lucide-react';
 import { OrbLoader } from './OrbLoader';
+import { SearchingLoader } from './SearchingLoader';
 
 interface ChatMessage {
     id: string;
@@ -44,10 +45,14 @@ const STEP_LABELS: Record<string, string> = {
     page: 'Page',
     context: 'Context',
     init: 'Init',
-    llm: 'LLM',
+    llm: 'Thinking',
     action: 'Action',
     complete: 'Complete',
     error: 'Error',
+    snapshot: 'Taking snapshot',
+    extract: 'Extracting data',
+    scroll: 'Scrolling',
+    click: 'Clicking',
 };
 
 function formatStepName(step: string): string {
@@ -72,7 +77,7 @@ interface ActivityPipelineProps {
 
 function ActivityPipeline({ pipelineSteps, isProcessing }: ActivityPipelineProps) {
     const [historySteps, setHistorySteps] = useState<PipelineStep[]>([]);
-    const [isExpanded, setIsExpanded] = useState(true);
+    const [isExpanded, setIsExpanded] = useState(false);
     const prevIsProcessingRef = useRef(isProcessing);
     const viewportRef = useRef<HTMLDivElement>(null);
     const previousStatusesRef = useRef<Record<string, ActivityStepStatus>>({});
@@ -81,7 +86,7 @@ function ActivityPipeline({ pipelineSteps, isProcessing }: ActivityPipelineProps
     useEffect(() => {
         if (isProcessing && pipelineSteps.length === 0) {
             setHistorySteps([]);
-            setIsExpanded(true);
+            setIsExpanded(false);
             return;
         }
         if (pipelineSteps.length > 0) {
@@ -147,7 +152,7 @@ function ActivityPipeline({ pipelineSteps, isProcessing }: ActivityPipelineProps
         prevIsProcessingRef.current = isProcessing;
 
         if (!wasProcessing && isProcessing) {
-            setIsExpanded(true);
+            setIsExpanded(false);
             return;
         }
 
@@ -210,11 +215,7 @@ function ActivityPipeline({ pipelineSteps, isProcessing }: ActivityPipelineProps
                                 animate={{ opacity: [0.18, 0.35, 0.18], scale: [0.98, 1.02, 0.98] }}
                                 transition={{ duration: 2.2, repeat: Infinity, ease: 'easeInOut' }}
                             />
-                            <motion.div
-                                className="activity-log-fade top"
-                                animate={{ opacity: [0.9, 0.75, 0.9] }}
-                                transition={{ duration: 2.4, repeat: Infinity, ease: 'easeInOut' }}
-                            />
+                            <div className="activity-log-fade top" />
                             <div ref={viewportRef} className="activity-log-viewport">
                                 <div className="activity-log-track">
                                     <AnimatePresence initial={false}>
@@ -285,11 +286,7 @@ function ActivityPipeline({ pipelineSteps, isProcessing }: ActivityPipelineProps
                                     </AnimatePresence>
                                 </div>
                             </div>
-                            <motion.div
-                                className="activity-log-fade bottom"
-                                animate={{ opacity: [0.9, 0.75, 0.9] }}
-                                transition={{ duration: 2.4, repeat: Infinity, ease: 'easeInOut' }}
-                            />
+                            <div className="activity-log-fade bottom" />
                         </div>
                     </motion.div>
                 ) : (
@@ -393,25 +390,32 @@ export function ChatPanel({ messages, onSendMessage, isProcessing, onCancel, has
 
                         {messages.map(msg => (
                             <div key={msg.id} className={`message ${msg.role}`}>
-                                <div className="message-avatar">
-                                    {msg.role === 'user' ? <User size={20} /> : <Bot size={20} />}
-                                </div>
-                                <div className="message-content">
-                                    <div className={`message-bubble ${msg.status === 'error' ? 'error' : ''}`}>
-                                        {msg.status === 'streaming' && !msg.content && (
-                                            <span style={{ opacity: 0.5 }}>Thinking...</span>
-                                        )}
-                                        {msg.content && (
-                                            <div dangerouslySetInnerHTML={{ __html: formatMarkdown(msg.content) }} />
-                                        )}
-                                        {msg.status === 'error' && (
-                                            <button className="retry-btn" onClick={onRetry} disabled={isProcessing}>
-                                                Retry
-                                            </button>
-                                        )}
+                                {msg.role === 'assistant' && msg.status === 'streaming' && !msg.content ? (
+                                    <div className="message-content">
+                                        <div className="message-bubble">
+                                            <StreamingStatus pipelineSteps={pipelineSteps} />
+                                        </div>
                                     </div>
-                                    {renderToolCalls(msg.toolCalls)}
-                                </div>
+                                ) : (
+                                    <>
+                                        <div className="message-avatar">
+                                            {msg.role === 'user' ? <User size={20} /> : <div className="bot-orb-avatar" />}
+                                        </div>
+                                        <div className="message-content">
+                                            <div className={`message-bubble ${msg.status === 'error' ? 'error' : ''}`}>
+                                                {msg.content && (
+                                                    <ActionStreamText text={msg.content} isStreaming={msg.status === 'streaming'} pipelineSteps={pipelineSteps} />
+                                                )}
+                                                {msg.status === 'error' && (
+                                                    <button className="retry-btn" onClick={onRetry} disabled={isProcessing}>
+                                                        Retry
+                                                    </button>
+                                                )}
+                                            </div>
+                                            {renderToolCalls(msg.toolCalls)}
+                                        </div>
+                                    </>
+                                )}
                             </div>
                         ))}
 
@@ -480,6 +484,95 @@ export function ChatPanel({ messages, onSendMessage, isProcessing, onCancel, has
             </div>
         </div>
     );
+}
+
+const ACTION_TOKENS = ['snapshot', 'extract', 'click', 'scroll', 'navigate', 'wait', 'type', 'fill', 'form', 'list', 'action'];
+
+function isActionLogLine(line: string): boolean {
+    // Strip trailing dots/ellipsis and whitespace
+    const cleaned = line.replace(/\.+$/g, '').trim();
+    const low = cleaned.toLowerCase();
+    const words = low.split(/\s+/).filter(Boolean);
+    if (words.length === 0) return true; // empty lines are noise
+    // If the line is short (<=5 words) and at least one word is an action token, it's a log line
+    if (words.length <= 5 && words.some(w => ACTION_TOKENS.includes(w))) return true;
+    // Single word lines that are very short are likely action logs
+    if (words.length === 1 && cleaned.length <= 20) return true;
+    return false;
+}
+
+function humanizeAction(line: string): string {
+    const low = line.toLowerCase().replace(/\.+$/g, '').trim();
+    if (low.includes('click')) return 'Clicking...';
+    if (low.includes('scroll')) return 'Scrolling...';
+    if (low.includes('extract')) return 'Extracting data...';
+    if (low.includes('snapshot')) return 'Taking snapshot...';
+    if (low.includes('wait')) return 'Waiting...';
+    if (low.includes('type')) return 'Typing...';
+    if (low.includes('fill')) return 'Filling form...';
+    if (low.includes('navigate')) return 'Navigating...';
+    if (low.includes('action')) return 'Performing action...';
+    return 'Working...';
+}
+
+function getStreamingLabel(pipelineSteps: PipelineStep[]): string {
+    if (pipelineSteps.length === 0) return 'Searching';
+    const lastStep = pipelineSteps[pipelineSteps.length - 1].step;
+    const low = lastStep.toLowerCase();
+    if (low.includes('click')) return 'Clicking';
+    if (low.includes('scroll')) return 'Scrolling';
+    if (low.includes('extract')) return 'Extracting';
+    if (low.includes('snapshot')) return 'Scanning';
+    if (low.includes('wait')) return 'Waiting';
+    if (low.includes('type')) return 'Typing';
+    if (low.includes('fill')) return 'Filling form';
+    if (low.includes('navigate')) return 'Navigating';
+    if (low.includes('llm')) return 'Thinking';
+    if (low.includes('action')) return 'Performing';
+    if (low.includes('complete')) return 'Finishing';
+    return formatStepName(lastStep);
+}
+
+function StreamingStatus({ pipelineSteps }: { pipelineSteps: PipelineStep[] }) {
+    const label = getStreamingLabel(pipelineSteps);
+    return <SearchingLoader text={label} />;
+}
+
+function ActionStreamText({ text, isStreaming, pipelineSteps }: { text: string; isStreaming?: boolean; pipelineSteps?: PipelineStep[] }) {
+    const lines = text.split('\n').map((l: string) => l.trim()).filter(Boolean);
+    if (lines.length === 0) return null;
+
+    // ALWAYS filter out action log lines from content
+    const realLines = lines.filter(l => !isActionLogLine(l));
+    const actionLines = lines.filter(l => isActionLogLine(l));
+
+    // If there's real content, render only that (strip action noise)
+    if (realLines.length > 0) {
+        const realContent = realLines.join('\n');
+        return <div dangerouslySetInnerHTML={{ __html: formatMarkdown(realContent) }} />;
+    }
+
+    // All lines are action logs
+    if (isStreaming && actionLines.length > 0) {
+        // Show SearchingLoader with the humanized action
+        const lastAction = actionLines[actionLines.length - 1];
+        const low = lastAction.toLowerCase().replace(/\.+$/g, '').trim();
+        let label = 'Working';
+        if (low.includes('click')) label = 'Clicking';
+        else if (low.includes('scroll')) label = 'Scrolling';
+        else if (low.includes('extract')) label = 'Extracting';
+        else if (low.includes('snapshot')) label = 'Scanning';
+        else if (low.includes('wait')) label = 'Waiting';
+        else if (low.includes('type')) label = 'Typing';
+        else if (low.includes('fill')) label = 'Filling form';
+        else if (low.includes('navigate')) label = 'Navigating';
+        else if (low.includes('action')) label = 'Performing';
+
+        return <SearchingLoader text={label} />;
+    }
+
+    // Completed message that was all action logs — hide entirely
+    return null;
 }
 
 function formatMarkdown(text: string): string {

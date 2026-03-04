@@ -34,6 +34,26 @@ export interface PipelineStep {
     timestamp: number;
 }
 
+// Tokens that represent raw pipeline action logs — not real LLM content
+const ACTION_LOG_TOKENS = ['snapshot', 'extract', 'click', 'scroll', 'navigate', 'wait', 'type', 'fill', 'form', 'list', 'action'];
+
+function isActionLogLine(line: string): boolean {
+    const cleaned = line.replace(/\.+$/g, '').trim();
+    const low = cleaned.toLowerCase();
+    const words = low.split(/\s+/).filter(Boolean);
+    if (words.length === 0) return true;
+    if (words.length <= 5 && words.some(w => ACTION_LOG_TOKENS.includes(w))) return true;
+    if (words.length === 1 && cleaned.length <= 20) return true;
+    return false;
+}
+
+function stripActionLogLines(content: string): string {
+    if (!content) return content;
+    const lines = content.split('\n');
+    const filtered = lines.filter(l => !isActionLogLine(l.trim()));
+    return filtered.join('\n');
+}
+
 export function App() {
     const [activeTab, setActiveTab] = useState<Tab>('chat');
     const [session, setSession] = useState<Session | null>(null);
@@ -54,6 +74,7 @@ export function App() {
         const listener = (message: any) => {
             switch (message.type) {
                 case 'CHAT_UPDATE': {
+                    const cleanedContent = message.content ? stripActionLogLines(message.content) : message.content;
                     setSession(prev => {
                         if (!prev) return prev;
                         const updated = { ...prev };
@@ -61,7 +82,7 @@ export function App() {
                             if (m.id === message.messageId) {
                                 return {
                                     ...m,
-                                    content: message.content ?? m.content,
+                                    content: cleanedContent ?? m.content,
                                     status: message.status,
                                 };
                             }

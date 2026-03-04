@@ -1392,16 +1392,15 @@ button {
 }
 
 .activity-step-row.focused {
-    border-color: var(--border-hover);
-    background: rgba(255, 255, 255, 0.03);
+    /* removed border and background for seamless timeline look */
 }
 
 .activity-step-row.running.focused {
-    box-shadow: 0 6px 16px -10px rgba(37, 99, 235, 0.45);
+    /* removed box shadow */
 }
 
 .activity-step-row.error.focused {
-    box-shadow: 0 6px 16px -10px rgba(239, 68, 68, 0.45);
+    /* removed box shadow */
 }
 
 .activity-step-icon {
@@ -1461,23 +1460,21 @@ button {
 .activity-log-fade.top {
     top: 0;
     background: linear-gradient(to bottom,
-            rgba(25, 26, 26, 0.66) 0%,
-            rgba(25, 26, 26, 0.32) 46%,
-            rgba(25, 26, 26, 0.08) 78%,
-            rgba(25, 26, 26, 0) 100%);
-    backdrop-filter: blur(4px) saturate(108%);
-    -webkit-backdrop-filter: blur(4px) saturate(108%);
+            rgba(0, 0, 0, 0.95) 0%,
+            rgba(0, 0, 0, 0.6) 50%,
+            rgba(0, 0, 0, 0) 100%);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
 }
 
 .activity-log-fade.bottom {
     bottom: 0;
     background: linear-gradient(to top,
-            rgba(25, 26, 26, 0.66) 0%,
-            rgba(25, 26, 26, 0.32) 46%,
-            rgba(25, 26, 26, 0.08) 78%,
-            rgba(25, 26, 26, 0) 100%);
-    backdrop-filter: blur(4px) saturate(108%);
-    -webkit-backdrop-filter: blur(4px) saturate(108%);
+            rgba(0, 0, 0, 0.95) 0%,
+            rgba(0, 0, 0, 0.6) 50%,
+            rgba(0, 0, 0, 0) 100%);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
 }
 
 .activity-log-collapsed {
@@ -1874,5 +1871,112 @@ button {
     40% {
         opacity: 0.7;
         transform: translateY(0);
+    }
+}
+
+/* -------------------------
+   Inline Searching Loader (for streaming messages)
+------------------------- */
+.searching-loader {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 0;
+}
+
+.searching-loader-orb {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background-color: transparent;
+    animation: searching-orb-spin 1.5s linear infinite;
+    flex-shrink: 0;
+}
+
+@keyframes searching-orb-spin {
+    0% {
+        transform: rotate(90deg);
+        box-shadow:
+            0 1px 1px 0 #fff inset,
+            0 3px 5px 0 rgba(95, 144, 255, 0.6) inset,
+            0 4px 4px 0 rgba(6, 147, 255, 0.8) inset;
+    }
+
+    50% {
+        transform: rotate(270deg);
+        background: rgba(30, 60, 120, 0.6);
+        box-shadow:
+            0 1px 1px 0 #fff inset,
+            0 3px 5px 0 rgba(10, 191, 214, 0.6) inset,
+            0 4px 4px 0 rgba(95, 144, 255, 0.8) inset;
+    }
+
+    100% {
+        transform: rotate(450deg);
+        box-shadow:
+            0 1px 1px 0 #fff inset,
+            0 3px 5px 0 rgba(95, 144, 255, 0.6) inset,
+            0 4px 4px 0 rgba(40, 169, 255, 0.8) inset;
+    }
+}
+
+.searching-loader-letters {
+    display: flex;
+    gap: 0.5px;
+}
+
+.searching-loader-letter {
+    display: inline-block;
+    opacity: 0.4;
+    transform: translateY(0);
+    animation: loader-letter-anim 2s infinite;
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--text-secondary);
+}
+
+/* -------------------------
+   Bot Orb Avatar (mini bluish orb)
+------------------------- */
+.bot-orb-avatar {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background-color: transparent;
+    animation: bot-orb-pulse 3s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    flex-shrink: 0;
+}
+
+@keyframes bot-orb-pulse {
+    0% {
+        box-shadow:
+            0 2px 4px 0 rgba(255, 255, 255, 0.2) inset,
+            0 4px 8px 0 rgba(95, 144, 255, 0.5) inset,
+            0 8px 12px 0 rgba(30, 128, 236, 0.4) inset;
+        filter: drop-shadow(0 0 4px rgba(95, 144, 255, 0.2));
+    }
+
+    33% {
+        box-shadow:
+            0 2px 4px 0 rgba(255, 255, 255, 0.25) inset,
+            0 4px 8px 0 rgba(10, 191, 214, 0.5) inset,
+            0 8px 12px 0 rgba(30, 98, 128, 0.4) inset;
+        filter: drop-shadow(0 0 6px rgba(10, 191, 214, 0.3));
+    }
+
+    66% {
+        box-shadow:
+            0 2px 4px 0 rgba(255, 255, 255, 0.15) inset,
+            0 4px 8px 0 rgba(120, 95, 255, 0.4) inset,
+            0 8px 12px 0 rgba(70, 30, 200, 0.3) inset;
+        filter: drop-shadow(0 0 4px rgba(120, 95, 255, 0.15));
+    }
+
+    100% {
+        box-shadow:
+            0 2px 4px 0 rgba(255, 255, 255, 0.2) inset,
+            0 4px 8px 0 rgba(95, 144, 255, 0.5) inset,
+            0 8px 12px 0 rgba(30, 128, 236, 0.4) inset;
+        filter: drop-shadow(0 0 4px rgba(95, 144, 255, 0.2));
     }
 }
