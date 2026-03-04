@@ -286,8 +286,10 @@ function ActivityPipeline({ pipelineSteps, isProcessing }: ActivityPipelineProps
 
 export function ChatPanel({ messages, onSendMessage, isProcessing, onCancel, hasApiKey, pipelineSteps, onRetry, activeSkillLabel }: ChatPanelProps) {
     const [input, setInput] = useState('');
+    const [isListening, setIsListening] = useState(false);
     const messagesEndRef = useRef<HTMLDivElement>(null);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
+    const recognitionRef = useRef<any>(null);
 
     useEffect(() => {
         messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -299,6 +301,16 @@ export function ChatPanel({ messages, onSendMessage, isProcessing, onCancel, has
             textareaRef.current.style.height = Math.min(textareaRef.current.scrollHeight, 200) + 'px';
         }
     }, [input]);
+
+    useEffect(() => {
+        return () => {
+            try {
+                recognitionRef.current?.abort?.();
+            } catch {
+                // Ignore cleanup failures during unmount.
+            }
+        };
+    }, []);
 
     function handleSubmit(e?: React.FormEvent) {
         e?.preventDefault();
@@ -316,6 +328,99 @@ export function ChatPanel({ messages, onSendMessage, isProcessing, onCancel, has
 
     function handleQuickAction(text: string) {
         onSendMessage(text);
+    }
+
+    async function toggleVoice() {
+        if (isListening) {
+            recognitionRef.current?.stop();
+            setIsListening(false);
+            return;
+        }
+
+        if (!navigator.mediaDevices?.getUserMedia) {
+            alert('Microphone access is not available in this context.');
+            return;
+        }
+
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            stream.getTracks().forEach(track => track.stop());
+        } catch {
+            alert('Microphone permission is blocked. Allow microphone access for this extension and try again.');
+            return;
+        }
+
+        const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+        if (!SpeechRecognition) {
+            alert('Speech recognition is not supported in this browser.');
+            return;
+        }
+
+        const recognition = new SpeechRecognition();
+        recognition.lang = 'en-US';
+        recognition.interimResults = true;
+        recognition.continuous = true;
+        recognitionRef.current = recognition;
+
+        let finalTranscript = '';
+        const baseInput = input.replace(/\s*\[[^\]]*]$/, '').trim();
+
+        recognition.onresult = (event: any) => {
+            let interim = '';
+            const finalParts: string[] = [];
+            for (let i = event.resultIndex; i < event.results.length; i++) {
+                const transcript = event.results[i][0].transcript.trim();
+                if (event.results[i].isFinal) {
+                    if (transcript) finalParts.push(transcript);
+                } else {
+                    interim = transcript;
+                }
+            }
+
+            if (finalParts.length > 0) {
+                finalTranscript = [finalTranscript, finalParts.join(' ')].filter(Boolean).join(' ').trim();
+            }
+
+            const combined = [baseInput, finalTranscript, interim ? `[${interim}]` : '']
+                .filter(Boolean)
+                .join(' ')
+                .replace(/\s+/g, ' ')
+                .trim();
+
+            setInput(combined);
+        };
+
+        recognition.onend = () => {
+            setIsListening(false);
+            recognitionRef.current = null;
+            // Clean up interim brackets
+            setInput(prev => prev.replace(/\s*\[[^\]]*]$/, '').trim());
+        };
+
+        recognition.onerror = (event: any) => {
+            console.error('Speech recognition error:', event.error);
+            setIsListening(false);
+            recognitionRef.current = null;
+            if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+                alert('Microphone permission was denied. Enable mic access for this extension and retry.');
+            } else if (event.error === 'no-speech') {
+                alert('No speech detected. Try again and speak closer to the microphone.');
+            } else if (event.error === 'audio-capture') {
+                alert('No microphone input detected. Check your selected input device.');
+            } else if (event.error === 'network') {
+                alert('Speech service network error. Check your internet connection and try again.');
+            }
+        };
+
+        try {
+            recognition.start();
+            setIsListening(true);
+        } catch (err) {
+            console.error('Speech recognition start failed:', err);
+            recognitionRef.current = null;
+            setIsListening(false);
+            alert('Could not start voice typing. Try again in a moment.');
+        }
     }
 
     function renderPipeline() {
@@ -429,9 +534,31 @@ export function ChatPanel({ messages, onSendMessage, isProcessing, onCancel, has
                                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect></svg>
                                 </button>
                             ) : (
-                                <button type="submit" className="send-action-btn" disabled={!input.trim() || !hasApiKey}>
-                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>
-                                </button>
+                                <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
+                                    <button
+                                        type="button"
+                                        className={`send-action-btn mic-btn ${isListening ? 'listening' : ''}`}
+                                        onClick={toggleVoice}
+                                        title={isListening ? 'Stop listening' : 'Voice input'}
+                                    >
+                                        {isListening ? (
+                                            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" stroke="none">
+                                                <rect x="6" y="4" width="4" height="16" rx="1" />
+                                                <rect x="14" y="4" width="4" height="16" rx="1" />
+                                            </svg>
+                                        ) : (
+                                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                                <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+                                                <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+                                                <line x1="12" y1="19" x2="12" y2="23"></line>
+                                                <line x1="8" y1="23" x2="16" y2="23"></line>
+                                            </svg>
+                                        )}
+                                    </button>
+                                    <button type="submit" className="send-action-btn" disabled={!input.trim() || !hasApiKey}>
+                                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>
+                                    </button>
+                                </div>
                             )}
                         </div>
                     </form>
