@@ -210,12 +210,6 @@ function ActivityPipeline({ pipelineSteps, isProcessing }: ActivityPipelineProps
                         </div>
 
                         <div className="activity-log-viewport-shell">
-                            <motion.div
-                                className="activity-log-focus-glow"
-                                animate={{ opacity: [0.18, 0.35, 0.18], scale: [0.98, 1.02, 0.98] }}
-                                transition={{ duration: 2.2, repeat: Infinity, ease: 'easeInOut' }}
-                            />
-                            <div className="activity-log-fade top" />
                             <div ref={viewportRef} className="activity-log-viewport">
                                 <div className="activity-log-track">
                                     <AnimatePresence initial={false}>
@@ -226,55 +220,28 @@ function ActivityPipeline({ pipelineSteps, isProcessing }: ActivityPipelineProps
                                                     layout
                                                     key={step.key}
                                                     data-step-index={index}
-                                                    initial={{ opacity: 0, y: 16 }}
+                                                    initial={{ opacity: 0, x: -8 }}
                                                     animate={{
-                                                        y: 0,
-                                                        opacity: isFocused ? 1 : 0.7,
-                                                        scale: isFocused ? 1.02 : 0.99,
-                                                        filter: isFocused ? 'blur(0px)' : 'blur(0.4px)',
+                                                        opacity: isFocused ? 1 : 0.5,
+                                                        x: 0,
                                                     }}
-                                                    exit={{ opacity: 0, y: -12 }}
-                                                    transition={{ type: 'spring', stiffness: 360, damping: 30, mass: 0.55 }}
+                                                    exit={{ opacity: 0, x: -8 }}
+                                                    transition={{ duration: 0.25, ease: 'easeOut' }}
                                                     className={`activity-step-row ${step.status} ${isFocused ? 'focused' : ''}`}
                                                 >
-                                                    <div className={`activity-step-icon ${step.status}`}>
-                                                        <AnimatePresence mode="wait" initial={false}>
+                                                    <div className="activity-step-connector">
+                                                        <div className={`activity-step-dot ${step.status}`}>
                                                             {step.status === 'running' ? (
-                                                                <motion.span
-                                                                    key="running"
-                                                                    initial={{ opacity: 0, scale: 0.82 }}
-                                                                    animate={{ opacity: 1, scale: 1, rotate: 360 }}
-                                                                    exit={{ opacity: 0, scale: 0.82 }}
-                                                                    transition={{
-                                                                        rotate: { repeat: Infinity, duration: 1.2, ease: 'linear' },
-                                                                        opacity: { duration: 0.18 },
-                                                                        scale: { duration: 0.18 },
-                                                                    }}
-                                                                >
-                                                                    <Loader2 size={13} />
-                                                                </motion.span>
-                                                            ) : step.status === 'error' ? (
-                                                                <motion.span
-                                                                    key="error"
-                                                                    initial={{ opacity: 0, scale: 0.7, y: 3 }}
-                                                                    animate={{ opacity: 1, scale: 1, y: 0 }}
-                                                                    exit={{ opacity: 0, scale: 0.7, y: -3 }}
-                                                                    transition={{ duration: 0.2, ease: 'easeOut' }}
-                                                                >
-                                                                    <X size={13} />
-                                                                </motion.span>
-                                                            ) : (
-                                                                <motion.span
-                                                                    key="done"
-                                                                    initial={{ opacity: 0, scale: 0.72, y: 3 }}
-                                                                    animate={{ opacity: 1, scale: 1, y: 0 }}
-                                                                    exit={{ opacity: 0, scale: 0.72, y: -3 }}
-                                                                    transition={{ type: 'spring', stiffness: 420, damping: 22, mass: 0.6 }}
-                                                                >
-                                                                    <Check size={13} />
-                                                                </motion.span>
-                                                            )}
-                                                        </AnimatePresence>
+                                                                <motion.div
+                                                                    className="activity-dot-pulse"
+                                                                    animate={{ scale: [1, 1.6, 1], opacity: [1, 0.3, 1] }}
+                                                                    transition={{ duration: 1.2, repeat: Infinity, ease: 'easeInOut' }}
+                                                                />
+                                                            ) : null}
+                                                        </div>
+                                                        {index < activitySteps.length - 1 && (
+                                                            <div className={`activity-step-line ${activitySteps[index + 1]?.status === 'done' || step.status === 'done' ? 'done' : ''}`} />
+                                                        )}
                                                     </div>
                                                     <div className="activity-step-text">
                                                         <span className="activity-step-name">{step.name}</span>
@@ -286,7 +253,6 @@ function ActivityPipeline({ pipelineSteps, isProcessing }: ActivityPipelineProps
                                     </AnimatePresence>
                                 </div>
                             </div>
-                            <div className="activity-log-fade bottom" />
                         </div>
                     </motion.div>
                 ) : (

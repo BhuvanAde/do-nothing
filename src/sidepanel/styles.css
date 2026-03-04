@@ -190,7 +190,7 @@ button {
     overflow-y: auto;
     display: flex;
     flex-direction: column;
-    padding: 24px 0;
+    padding: 24px 12px;
     scroll-behavior: smooth;
     mask-image: linear-gradient(to bottom, transparent, black 16px, black 100%);
     -webkit-mask-image: linear-gradient(to bottom, transparent, black 16px, black 100%);
@@ -1346,89 +1346,92 @@ button {
 }
 
 .activity-log-focus-glow {
-    position: absolute;
-    left: 8px;
-    right: 8px;
-    top: 50%;
-    transform: translateY(-50%);
-    height: 52px;
-    border-radius: 999px;
-    background: radial-gradient(ellipse at center,
-            rgba(255, 255, 255, 0.08) 0%,
-            rgba(59, 130, 246, 0.055) 40%,
-            rgba(59, 130, 246, 0.02) 58%,
-            rgba(59, 130, 246, 0) 82%);
-    filter: blur(14px);
-    pointer-events: none;
-    z-index: 1;
+    display: none;
 }
 
 .activity-log-viewport {
-    max-height: 156px;
+    max-height: 180px;
     overflow-y: auto;
     scrollbar-width: thin;
-    scrollbar-color: rgba(156, 163, 175, 0.45) transparent;
-    padding: 4px 6px;
+    scrollbar-color: rgba(156, 163, 175, 0.3) transparent;
+    padding: 6px 10px;
     position: relative;
-    z-index: 2;
 }
 
 .activity-log-track {
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    padding: 2px 2px;
 }
 
 .activity-step-row {
-    min-height: 46px;
-    border-radius: 10px;
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: 10px;
-    padding: 8px 10px;
-    border: 1px solid transparent;
-    transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
+    padding: 0;
+    border: none;
+    transition: opacity 0.2s ease;
+    min-height: 36px;
 }
 
 .activity-step-row.focused {
-    /* removed border and background for seamless timeline look */
+    /* clean, no extra styling */
 }
 
-.activity-step-row.running.focused {
-    /* removed box shadow */
-}
-
-.activity-step-row.error.focused {
-    /* removed box shadow */
-}
-
-.activity-step-icon {
-    width: 22px;
-    height: 22px;
-    border-radius: 50%;
+/* Timeline connector (dot + line) */
+.activity-step-connector {
     display: flex;
+    flex-direction: column;
     align-items: center;
-    justify-content: center;
     flex-shrink: 0;
-    border: 1px solid var(--border);
-    color: var(--text-secondary);
-    background: var(--bg-primary);
+    width: 16px;
+    padding-top: 4px;
 }
 
-.activity-step-icon.running {
-    border-color: rgba(37, 99, 235, 0.4);
-    color: var(--accent);
+.activity-step-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--text-secondary);
+    position: relative;
+    flex-shrink: 0;
+    transition: background 0.2s ease, box-shadow 0.2s ease;
 }
 
-.activity-step-icon.done {
-    border-color: rgba(16, 185, 129, 0.4);
-    color: var(--success);
+.activity-step-dot.running {
+    background: var(--accent);
+    box-shadow: 0 0 6px rgba(59, 130, 246, 0.5);
 }
 
-.activity-step-icon.error {
-    border-color: rgba(239, 68, 68, 0.4);
-    color: var(--error);
+.activity-step-dot.done {
+    background: var(--success);
+}
+
+.activity-step-dot.error {
+    background: var(--error);
+}
+
+.activity-dot-pulse {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    background: var(--accent);
+}
+
+.activity-step-line {
+    width: 2px;
+    flex: 1;
+    min-height: 14px;
+    background: rgba(156, 163, 175, 0.2);
+    border-radius: 1px;
+    margin-top: 2px;
+    transition: background 0.3s ease;
+}
+
+.activity-step-line.done {
+    background: rgba(16, 185, 129, 0.35);
 }
 
 .activity-step-text {
@@ -1449,32 +1452,7 @@ button {
 }
 
 .activity-log-fade {
-    position: absolute;
-    left: 0;
-    right: 0;
-    height: 40px;
-    pointer-events: none;
-    z-index: 3;
-}
-
-.activity-log-fade.top {
-    top: 0;
-    background: linear-gradient(to bottom,
-            rgba(0, 0, 0, 0.95) 0%,
-            rgba(0, 0, 0, 0.6) 50%,
-            rgba(0, 0, 0, 0) 100%);
-    backdrop-filter: blur(4px);
-    -webkit-backdrop-filter: blur(4px);
-}
-
-.activity-log-fade.bottom {
-    bottom: 0;
-    background: linear-gradient(to top,
-            rgba(0, 0, 0, 0.95) 0%,
-            rgba(0, 0, 0, 0.6) 50%,
-            rgba(0, 0, 0, 0) 100%);
-    backdrop-filter: blur(4px);
-    -webkit-backdrop-filter: blur(4px);
+    display: none;
 }
 
 .activity-log-collapsed {
