@@ -34,14 +34,23 @@ Read deeper architecture docs in [ARCHITECTURE.md](./ARCHITECTURE.md).
 The registry lives in `src/background/skills.ts` and includes skills such as:
 
 - LinkedIn Connect / Message / Follow / Comment
-- X/Twitter Follow
+- X/Twitter Follow + X Growth Automation + X Relatable Commenter
 - Job Applier
+- Price Arbitrage + Shopping Assistant
+- Meeting Scheduler
+- Research Agent
+- Bulk Email Personalizer
+- Travel Planner
+- Government Form Filler
+- Inbox Cleanup Agent
+- Multi-Site Data Scraper
+- Dinner Ordering
+- Startup Morning Routine
 - Page Summarizer
 - Data Extractor
 - Form Filler
 - Auto Scroller
 - Email Drafter
-- Shopping Assistant
 
 Skills are matched by URL + intent score and can be explicitly selected from the Skills tab.
 

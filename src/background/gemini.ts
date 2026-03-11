@@ -54,13 +54,15 @@ const DOM_FUNCTIONS: FunctionDeclaration[] = [
     },
     {
         name: 'dom_type',
-        description: 'Type text into an input, textarea, or contenteditable element.',
+        description: 'Type text into an input, textarea, or contenteditable element. Optional pressEnter submits searches/composers.',
         parameters: {
             type: SchemaType.OBJECT,
             properties: {
                 selector: { type: SchemaType.STRING, description: 'CSS selector of the input' },
                 text: { type: SchemaType.STRING, description: 'Text to type' },
                 clearFirst: { type: SchemaType.BOOLEAN, description: 'Clear existing text first' },
+                pressEnter: { type: SchemaType.BOOLEAN, description: 'Press Enter after typing (useful for search submit)' },
+                submit: { type: SchemaType.BOOLEAN, description: 'Alias for pressEnter' },
             },
             required: ['selector', 'text'],
         },

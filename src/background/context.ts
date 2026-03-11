@@ -10,7 +10,7 @@ When the user asks you to do something on the page, you MUST use your function c
 
 ## AVAILABLE TOOLS (use these as function calls)
 - dom_click(selector) — Click a button, link, checkbox, or any element
-- dom_type(selector, text) — Type text into an input, textarea, or editable element
+- dom_type(selector, text, clearFirst?, pressEnter?) — Type text into an input, textarea, or editable element (use pressEnter for search submit)
 - dom_scroll(direction, amount) — Scroll the page (up/down/top/bottom)
 - dom_extract(selector) — Extract text content from matching elements
 - dom_extract_list(containerSelector, fields) — Extract structured data
@@ -38,7 +38,8 @@ Important: Do NOT use Playwright-style selectors like :has-text(). Use text:... 
 8. Do not call dom_snapshot repeatedly unless page changed or selectors are failing
 9. If tool result says "[DOM snapshot deferred: final evaluation mode]", continue task without forcing snapshot on each click
 10. If repeated tool attempts are not making progress, STOP calling tools and provide a best-effort synopsis + final answer
-11. Prefer minimum rounds: if task is complete after the current action batch, STOP and return final answer immediately`;
+11. Prefer minimum rounds: if task is complete after the current action batch, STOP and return final answer immediately
+12. For search bars, use dom_type with pressEnter:true (or click the explicit Search button) so the query actually executes`;
 
 export interface PageContext {
     url: string;

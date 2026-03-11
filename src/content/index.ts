@@ -64,13 +64,62 @@ function resolveClickTarget(el: Element): Element {
     return interactiveAncestor || el;
 }
 
-function resolveTypeTarget(el: Element): Element {
+function isTypeableElement(el: Element): boolean {
     const htmlEl = el as HTMLElement;
     const tag = el.tagName.toLowerCase();
-    if (['input', 'textarea', 'select'].includes(tag) || htmlEl.isContentEditable) return el;
+    if (['input', 'textarea', 'select'].includes(tag)) return true;
+    if (htmlEl.isContentEditable) return true;
+    if (el.getAttribute('role') === 'textbox' && htmlEl.getAttribute('contenteditable') === 'true') return true;
+    return false;
+}
 
-    const nested = el.querySelector('input, textarea, select, [contenteditable="true"], [contenteditable=""], [role="textbox"]');
-    return nested || el;
+function isTypingBlocked(el: Element): boolean {
+    const htmlEl = el as HTMLElement;
+    if (htmlEl.getAttribute('aria-disabled') === 'true') return true;
+    if (htmlEl.getAttribute('contenteditable') === 'false') return true;
+
+    if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) {
+        return el.disabled || ('readOnly' in el && !!el.readOnly);
+    }
+    return false;
+}
+
+function resolveTypeTarget(el: Element): Element | null {
+    const htmlEl = el as HTMLElement;
+    if (isTypeableElement(el) && !isTypingBlocked(el)) return el;
+
+    const preferredSelectors = [
+        '[contenteditable="true"][role="textbox"]',
+        '[role="textbox"][contenteditable="true"]',
+        'textarea',
+        'input:not([type="hidden"])',
+        '[contenteditable="true"]',
+        '[contenteditable=""]',
+        '[role="textbox"] [contenteditable="true"]',
+        '[role="textbox"] textarea',
+        '[role="textbox"] input:not([type="hidden"])',
+        '[data-testid="tweetTextarea_0"] [contenteditable="true"]',
+        '[data-testid="tweetTextarea_0"]',
+    ];
+
+    for (const selector of preferredSelectors) {
+        const candidates = queryAllSafe(selector, el)
+            .filter(isVisibleForMatch)
+            .filter((candidate) => isTypeableElement(candidate) && !isTypingBlocked(candidate));
+        if (candidates.length > 0) return candidates[0];
+    }
+
+    const nearestTypeable = el.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""], [role="textbox"][contenteditable="true"]');
+    if (nearestTypeable && isTypeableElement(nearestTypeable) && !isTypingBlocked(nearestTypeable)) return nearestTypeable;
+
+    if (htmlEl.getAttribute('role') === 'textbox') {
+        const nestedLeaf = queryAllSafe('[contenteditable="true"], textarea, input:not([type="hidden"])', el)
+            .filter(isVisibleForMatch)
+            .filter((candidate) => isTypeableElement(candidate) && !isTypingBlocked(candidate))[0];
+        if (nestedLeaf) return nestedLeaf;
+    }
+
+    return null;
 }
 
 function queryAllSafe(selector: string, root: ParentNode = document): Element[] {
@@ -418,6 +467,30 @@ function deriveFallbackSelectors(selector: string): string[] {
         out.push('button[aria-label*="Apply"]');
         out.push('[data-control-name*="jobdetails_topcard_inapply"]');
         out.push('[data-control-name*="jobdetails_topcard_apply"]');
+    }
+
+    return Array.from(new Set(out.map(sanitizeSelector))).filter(Boolean);
+}
+
+function deriveTypeFallbackSelectors(selector: string): string[] {
+    const out: string[] = [];
+    const s = selector.toLowerCase();
+
+    if (s.includes('search') || s.includes('explore') || s.includes('query')) {
+        out.push('input[type="search"]');
+        out.push('input[placeholder*="Search" i]');
+        out.push('input[aria-label*="Search" i]');
+        out.push('[role="search"] input');
+        out.push('[data-testid="SearchBox_Search_Input"]');
+        out.push('[data-testid="SearchBox_Search_Input"] input');
+    }
+
+    if (s.includes('reply') || s.includes('tweet') || s.includes('post') || s.includes('comment')) {
+        out.push('[data-testid="tweetTextarea_0"]');
+        out.push('[data-testid="tweetTextarea_0"] [contenteditable="true"]');
+        out.push('div[role="textbox"][contenteditable="true"]');
+        out.push('[aria-label*="Post text"]');
+        out.push('[aria-label*="Reply text"]');
     }
 
     return Array.from(new Set(out.map(sanitizeSelector))).filter(Boolean);
@@ -800,30 +873,72 @@ async function simulateType(element: Element, text: string, clearFirst = true): 
     htmlEl.focus();
     await sleep(100);
 
-    const isInput = 'value' in htmlEl;
-    const inputEl = htmlEl as unknown as HTMLInputElement;
+    const setNativeValue = (field: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, value: string): void => {
+        const proto = Object.getPrototypeOf(field);
+        const descriptor = Object.getOwnPropertyDescriptor(proto, 'value');
+        if (descriptor?.set) descriptor.set.call(field, value);
+        else (field as HTMLInputElement).value = value;
+    };
 
     if (clearFirst) {
-        if (isInput) {
-            inputEl.value = '';
+        if (htmlEl instanceof HTMLInputElement || htmlEl instanceof HTMLTextAreaElement || htmlEl instanceof HTMLSelectElement) {
+            setNativeValue(htmlEl, '');
         } else if (htmlEl.isContentEditable) {
-            htmlEl.textContent = '';
+            const selection = window.getSelection();
+            const range = document.createRange();
+            range.selectNodeContents(htmlEl);
+            selection?.removeAllRanges();
+            selection?.addRange(range);
+            try {
+                document.execCommand('delete');
+            } catch {
+                htmlEl.textContent = '';
+            }
         }
         htmlEl.dispatchEvent(new Event('input', { bubbles: true }));
         await sleep(50);
     }
 
     if (htmlEl.isContentEditable) {
-        for (const char of text) {
-            htmlEl.textContent = (htmlEl.textContent || '') + char;
-            htmlEl.dispatchEvent(new InputEvent('input', { bubbles: true, data: char, inputType: 'insertText' }));
-            await sleep(30 + Math.random() * 50);
+        const selection = window.getSelection();
+        const range = document.createRange();
+        range.selectNodeContents(htmlEl);
+        range.collapse(false);
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+
+        let insertedByCommand = false;
+        try {
+            insertedByCommand = document.execCommand('insertText', false, text);
+        } catch {
+            insertedByCommand = false;
         }
-    } else if (isInput) {
-        inputEl.value = text;
-        inputEl.dispatchEvent(new Event('input', { bubbles: true }));
-        inputEl.dispatchEvent(new Event('change', { bubbles: true }));
+        if (!insertedByCommand) {
+            htmlEl.textContent = `${htmlEl.textContent || ''}${text}`;
+        }
+        htmlEl.dispatchEvent(new InputEvent('input', { bubbles: true, data: text, inputType: 'insertText' }));
+        htmlEl.dispatchEvent(new Event('change', { bubbles: true }));
+    } else if (htmlEl instanceof HTMLInputElement || htmlEl instanceof HTMLTextAreaElement || htmlEl instanceof HTMLSelectElement) {
+        setNativeValue(htmlEl, text);
+        htmlEl.dispatchEvent(new InputEvent('input', { bubbles: true, data: text, inputType: 'insertText' }));
+        htmlEl.dispatchEvent(new Event('change', { bubbles: true }));
+    } else {
+        throw new Error(`Element not typeable: ${selectorHint(htmlEl)}`);
     }
+}
+
+function triggerEnterKey(target: HTMLElement): void {
+    const eventInit = {
+        bubbles: true,
+        cancelable: true,
+        key: 'Enter',
+        code: 'Enter',
+        keyCode: 13,
+        which: 13,
+    };
+    target.dispatchEvent(new KeyboardEvent('keydown', eventInit));
+    target.dispatchEvent(new KeyboardEvent('keypress', eventInit));
+    target.dispatchEvent(new KeyboardEvent('keyup', eventInit));
 }
 
 // DOM snapshot — captures useful, visible structure with selector hints while controlling size.
@@ -1096,12 +1211,42 @@ async function handleDomAction(
             const selector = sanitizeSelector(args.selector as string);
             const text = args.text as string;
             const clearFirst = args.clearFirst !== false;
-            const found = findElement(selector);
-            const element = found ? resolveTypeTarget(found) : null;
+            const pressEnter = args.pressEnter === true || args.submit === true;
+
+            const triedSelectors = [
+                selector,
+                ...deriveTypeFallbackSelectors(selector),
+                ...deriveFallbackSelectors(selector),
+            ].map(sanitizeSelector).filter(Boolean);
+
+            let element: Element | null = null;
+            for (const candidateSelector of triedSelectors) {
+                const found = findElement(candidateSelector);
+                const resolved = found ? resolveTypeTarget(found) : null;
+                if (resolved) {
+                    element = resolved;
+                    break;
+                }
+                const many = findElements(candidateSelector, 25);
+                for (const m of many) {
+                    const resolvedMany = resolveTypeTarget(m);
+                    if (resolvedMany) {
+                        element = resolvedMany;
+                        break;
+                    }
+                }
+                if (element) break;
+            }
+
             if (!element) return `Element not found: ${selector}`;
+            if (isTypingBlocked(element)) return `Element found but not editable: ${selector}`;
             highlightElement(element, '#60a5fa');
             await simulateType(element, text, clearFirst);
-            return `Typed "${text.slice(0, 40)}${text.length > 40 ? '...' : ''}" into ${element.tagName.toLowerCase()}`;
+            if (pressEnter) {
+                triggerEnterKey(element as HTMLElement);
+                await sleep(120);
+            }
+            return `Typed "${text.slice(0, 40)}${text.length > 40 ? '...' : ''}" into ${selectorHint(element)}${pressEnter ? ' + Enter' : ''}`;
         }
 
         case 'dom_scroll': {
