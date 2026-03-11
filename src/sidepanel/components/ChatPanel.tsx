@@ -432,7 +432,7 @@ export function ChatPanel({ messages, onSendMessage, isProcessing, onCancel, has
         return (
             <div className="tool-calls">
                 {toolCalls.map((tc, i) => {
-                    const label = tc.name.replace('dom_', '').replace('_', ' ');
+                    const label = tc.name.replace(/^(dom_|browser_)/, '').replace('_', ' ');
                     return (
                         <div key={i} className={`tool-chip ${tc.status === 'running' ? 'running' : ''}`}>
                             {tc.status === 'running' && <span className="tool-dot" />}

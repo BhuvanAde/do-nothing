@@ -335,6 +335,11 @@ function findElement(selector: string): Element | null {
     const normalizedSelector = sanitizeSelector(selector);
     if (!normalizedSelector) return null;
 
+    const elementRef = parseElementRefToken(normalizedSelector);
+    if (elementRef) {
+        return resolveElementRef(elementRef);
+    }
+
     // Text-based matching
     if (normalizedSelector.startsWith('text:')) {
         const searchText = normalizeTextForMatch(normalizedSelector.slice(5));
@@ -403,6 +408,12 @@ function findElement(selector: string): Element | null {
 function findElements(selector: string, limit = 20): Element[] {
     const normalizedSelector = sanitizeSelector(selector);
     if (!normalizedSelector) return [];
+
+    const elementRef = parseElementRefToken(normalizedSelector);
+    if (elementRef) {
+        const element = resolveElementRef(elementRef);
+        return element ? [element] : [];
+    }
 
     if (normalizedSelector.startsWith('text:')) {
         const searchText = normalizeTextForMatch(normalizedSelector.slice(5));
@@ -984,6 +995,67 @@ function selectorHint(el: Element): string {
     return el.tagName.toLowerCase();
 }
 
+interface ElementRefEntry {
+    element: Element;
+    signature: string;
+}
+
+const ELEMENT_REF_PATTERN = /^\[?(?:ref=)?#?(e\d+)\]?$/i;
+const elementRefRegistry = new Map<string, ElementRefEntry>();
+const elementToRef = new WeakMap<Element, string>();
+let nextElementRefId = 1;
+
+function getElementSignature(el: Element): string {
+    const htmlEl = el as HTMLElement;
+    const text = normalizeTextForMatch((htmlEl.innerText || htmlEl.textContent || '').slice(0, 80));
+    const aria = normalizeTextForMatch(el.getAttribute('aria-label'));
+    const title = normalizeTextForMatch(el.getAttribute('title'));
+    const href = normalizeTextForMatch(el.getAttribute('href'));
+    return `${el.tagName.toLowerCase()}|${selectorHint(el)}|${text}|${aria}|${title}|${href}`;
+}
+
+function parseElementRefToken(value?: string | null): string | null {
+    const normalized = sanitizeSelector(value || '');
+    const match = normalized.match(ELEMENT_REF_PATTERN);
+    return match?.[1]?.toLowerCase() || null;
+}
+
+function ensureElementRef(el: Element): string {
+    const existing = elementToRef.get(el);
+    const signature = getElementSignature(el);
+    if (existing) {
+        elementRefRegistry.set(existing, { element: el, signature });
+        return existing;
+    }
+
+    const ref = `e${nextElementRefId++}`;
+    elementToRef.set(el, ref);
+    elementRefRegistry.set(ref, { element: el, signature });
+    return ref;
+}
+
+function resolveElementRef(ref: string): Element | null {
+    const entry = elementRefRegistry.get(ref);
+    if (entry?.element?.isConnected) {
+        return entry.element;
+    }
+
+    if (!entry) return null;
+
+    for (const candidate of collectElementsIncludingShadow(document, 7000)) {
+        if (getElementSignature(candidate) !== entry.signature) continue;
+        elementToRef.set(candidate, ref);
+        elementRefRegistry.set(ref, {
+            element: candidate,
+            signature: entry.signature,
+        });
+        return candidate;
+    }
+
+    elementRefRegistry.delete(ref);
+    return null;
+}
+
 function fastHash(input: string): string {
     let hash = 2166136261;
     for (let i = 0; i < input.length; i++) {
@@ -1038,23 +1110,6 @@ function isLikelyVisible(el: Element): boolean {
     return isVisibleForMatch(el);
 }
 
-function isRelevantNode(el: Element): boolean {
-    const tag = el.tagName.toLowerCase();
-    const interactiveTags = ['a', 'button', 'input', 'textarea', 'select', 'option', 'label', 'form', 'summary'];
-    const structuralTags = ['main', 'nav', 'header', 'footer', 'section', 'article', 'aside', 'table', 'ul', 'ol', 'li'];
-    const headingTags = ['h1', 'h2', 'h3'];
-
-    if (interactiveTags.includes(tag) || structuralTags.includes(tag) || headingTags.includes(tag)) return true;
-
-    const role = el.getAttribute('role');
-    if (role && ['button', 'link', 'textbox', 'menuitem', 'tab', 'checkbox', 'dialog'].includes(role)) return true;
-
-    if (el.getAttribute('data-testid') || el.getAttribute('aria-label')) return true;
-
-    const text = directText(el, 180);
-    return text.length >= 3 && text.length <= 120;
-}
-
 function appendSnapshotLine(lines: string[], state: SnapshotState, line: string): void {
     if (state.truncated) return;
     if (state.chars + line.length + 1 > SNAPSHOT_MAX_CHARS) {
@@ -1065,10 +1120,175 @@ function appendSnapshotLine(lines: string[], state: SnapshotState, line: string)
     state.chars += line.length + 1;
 }
 
-function walkSnapshot(
+function getLabelTextByIds(ids: string | null): string {
+    if (!ids) return '';
+    return ids
+        .split(/\s+/)
+        .map(id => document.getElementById(id))
+        .filter(Boolean)
+        .map(node => normalizeValue((((node as HTMLElement).innerText || node?.textContent || '').trim()), 120))
+        .filter(Boolean)
+        .join(' ');
+}
+
+function getAssociatedLabelText(el: Element): string {
+    if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) {
+        const fromLabels = Array.from(el.labels || [])
+            .map(label => normalizeValue((label.innerText || label.textContent || '').trim(), 120))
+            .filter(Boolean)
+            .join(' ');
+        if (fromLabels) return fromLabels;
+    }
+
+    const closestLabel = el.closest('label');
+    if (closestLabel) {
+        const text = normalizeValue((((closestLabel as HTMLElement).innerText || closestLabel.textContent || '').trim()), 120);
+        if (text) return text;
+    }
+
+    return '';
+}
+
+function getImplicitRole(el: Element): string {
+    const tag = el.tagName.toLowerCase();
+    if (tag === 'a' && el.getAttribute('href')) return 'link';
+    if (tag === 'button' || tag === 'summary') return 'button';
+    if (tag === 'select') return (el as HTMLSelectElement).multiple ? 'listbox' : 'combobox';
+    if (tag === 'textarea') return 'textbox';
+    if (tag === 'img') return 'img';
+    if (tag === 'ul' || tag === 'ol') return 'list';
+    if (tag === 'li') return 'listitem';
+    if (tag === 'nav') return 'navigation';
+    if (tag === 'main') return 'main';
+    if (tag === 'header') return 'banner';
+    if (tag === 'footer') return 'contentinfo';
+    if (tag === 'section') return 'region';
+    if (tag === 'article') return 'article';
+    if (tag === 'aside') return 'complementary';
+    if (tag === 'form') return 'form';
+    if (tag === 'dialog') return 'dialog';
+    if (tag === 'table') return 'table';
+    if (tag === 'tr') return 'row';
+    if (tag === 'th') return 'columnheader';
+    if (tag === 'td') return 'cell';
+    if (/^h[1-6]$/.test(tag)) return 'heading';
+
+    if (tag === 'input') {
+        const input = el as HTMLInputElement;
+        const type = (input.type || 'text').toLowerCase();
+        if (type === 'checkbox') return 'checkbox';
+        if (type === 'radio') return 'radio';
+        if (type === 'range') return 'slider';
+        if (['button', 'submit', 'reset', 'image'].includes(type)) return 'button';
+        return 'textbox';
+    }
+
+    return '';
+}
+
+function getAriaRole(el: Element): string {
+    return el.getAttribute('role') || getImplicitRole(el);
+}
+
+function getAccessibleName(el: Element): string {
+    const ariaLabel = el.getAttribute('aria-label');
+    if (ariaLabel) return normalizeValue(ariaLabel, 120);
+
+    const labelledBy = getLabelTextByIds(el.getAttribute('aria-labelledby'));
+    if (labelledBy) return labelledBy;
+
+    const associatedLabel = getAssociatedLabelText(el);
+    if (associatedLabel) return associatedLabel;
+
+    const htmlEl = el as HTMLElement;
+    if (el instanceof HTMLInputElement) {
+        const type = (el.type || 'text').toLowerCase();
+        if (['button', 'submit', 'reset'].includes(type) && el.value) return normalizeValue(el.value, 120);
+        if (type !== 'password' && el.value && !['checkbox', 'radio'].includes(type)) {
+            return normalizeValue(el.value, 120);
+        }
+        if (el.placeholder) return normalizeValue(el.placeholder, 120);
+    }
+
+    if (el instanceof HTMLTextAreaElement) {
+        if (el.value) return normalizeValue(el.value, 120);
+        if (el.placeholder) return normalizeValue(el.placeholder, 120);
+    }
+
+    if (el instanceof HTMLSelectElement) {
+        const selected = Array.from(el.selectedOptions || [])
+            .map(option => option.textContent?.trim())
+            .filter(Boolean)
+            .join(', ');
+        if (selected) return normalizeValue(selected, 120);
+    }
+
+    const alt = el.getAttribute('alt');
+    if (alt) return normalizeValue(alt, 120);
+
+    const text = normalizeValue((htmlEl.innerText || htmlEl.textContent || '').trim(), 120);
+    if (text) return text;
+
+    const title = el.getAttribute('title');
+    if (title) return normalizeValue(title, 120);
+
+    return '';
+}
+
+function isAriaRelevantNode(el: Element): boolean {
+    const role = getAriaRole(el);
+    if (role) return true;
+    if (el.getAttribute('aria-label') || el.getAttribute('data-testid')) return true;
+    const text = directText(el, 160);
+    return text.length >= 3 && text.length <= 120;
+}
+
+function getAriaNodeFlags(el: Element, role: string): string[] {
+    const flags: string[] = [];
+    const htmlEl = el as HTMLInputElement;
+
+    if (htmlEl.disabled || el.getAttribute('aria-disabled') === 'true') flags.push('disabled');
+    if (el.getAttribute('aria-expanded') === 'true') flags.push('expanded');
+    if (el.getAttribute('aria-selected') === 'true') flags.push('selected');
+    if (el.getAttribute('aria-pressed') === 'true') flags.push('pressed');
+    if (el.getAttribute('aria-checked') === 'true') flags.push('checked');
+    if (el.getAttribute('aria-current')) flags.push(`current=${normalizeValue(el.getAttribute('aria-current') || 'true', 40)}`);
+
+    if (role === 'heading') {
+        const headingLevel = Number(el.tagName.toLowerCase().slice(1)) || Number(el.getAttribute('aria-level') || 0);
+        if (headingLevel > 0) flags.push(`level=${headingLevel}`);
+    }
+
+    if ((el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement)
+        && !(el instanceof HTMLInputElement && el.type === 'password')) {
+        const value = 'value' in el ? String(el.value || '') : '';
+        if (value && normalizeTextForMatch(value) !== normalizeTextForMatch(getAccessibleName(el))) {
+            flags.push(`value="${normalizeValue(value, 60)}"`);
+        }
+    }
+
+    return flags;
+}
+
+function formatAriaSnapshotLine(el: Element): string {
+    const role = getAriaRole(el) || 'text';
+    const name = getAccessibleName(el);
+    const ref = ensureElementRef(el);
+    const flags = getAriaNodeFlags(el, role);
+    const parts = [role];
+    if (name) parts.push(`"${normalizeValue(name, 120)}"`);
+    for (const flag of flags) {
+        parts.push(`[${flag}]`);
+    }
+    parts.push(`[${ref}]`);
+    return parts.join(' ');
+}
+
+function walkAriaSnapshot(
     node: Element,
     maxDepth: number,
     depth: number,
+    indentLevel: number,
     state: SnapshotState,
     lines: string[],
 ): void {
@@ -1086,67 +1306,50 @@ function walkSnapshot(
     if (skipTags.includes(tag)) return;
     if (!isLikelyVisible(node)) return;
 
-    const includeNode = depth <= 2 || isRelevantNode(node);
+    const includeNode = depth <= 1 ? (Boolean(getAriaRole(node)) || isAriaRelevantNode(node)) : isAriaRelevantNode(node);
     const children = Array.from(node.children) as Element[];
 
     if (includeNode) {
         state.nodes++;
-
-        const attrs: string[] = [];
-        const importantAttrs = ['id', 'class', 'href', 'type', 'name', 'placeholder', 'aria-label', 'role', 'title', 'data-testid'];
-        for (const attr of importantAttrs) {
-            const val = node.getAttribute(attr);
-            if (!val) continue;
-
-            if (attr === 'class') {
-                const classes = val
-                    .split(/\s+/)
-                    .filter(c => Boolean(c) && isCssTokenSafe(c) && c.length <= 80)
-                    .slice(0, 4)
-                    .join(' ');
-                if (classes) attrs.push(`class="${classes}"`);
-                continue;
-            }
-
-            if (attr === 'href') {
-                attrs.push(`href="${normalizeValue(val.split('?')[0], 80)}"`);
-                continue;
-            }
-
-            attrs.push(`${attr}="${normalizeValue(val, 80)}"`);
-        }
-
-        attrs.push(`sel="${selectorHint(node)}"`);
-
-        const text = directText(node);
-        const textSuffix = text ? ` "${normalizeValue(text, 120)}"` : '';
-        const indent = '  '.repeat(depth);
-        appendSnapshotLine(lines, state, `${indent}<${tag}${attrs.length ? ` ${attrs.join(' ')}` : ''}>${textSuffix}`);
+        const indent = '  '.repeat(indentLevel);
+        appendSnapshotLine(lines, state, `${indent}- ${formatAriaSnapshotLine(node)}`);
     }
 
-    const childLimit = depth <= 1 ? SNAPSHOT_MAX_CHILDREN * 2 : SNAPSHOT_MAX_CHILDREN;
+    const childLimit = depth === 0 ? SNAPSHOT_MAX_CHILDREN * 2 : SNAPSHOT_MAX_CHILDREN;
     let visited = 0;
     for (const child of children) {
         if (visited >= childLimit) break;
         visited++;
-        walkSnapshot(child, maxDepth, depth + 1, state, lines);
+        walkAriaSnapshot(
+            child,
+            maxDepth,
+            depth + 1,
+            includeNode ? indentLevel + 1 : indentLevel,
+            state,
+            lines,
+        );
         if (state.truncated) break;
     }
 
     if (children.length > visited && includeNode && !state.truncated) {
-        const indent = '  '.repeat(depth);
-        appendSnapshotLine(lines, state, `${indent}  ... (${children.length - visited} more children)`);
+        const indent = '  '.repeat(indentLevel + 1);
+        appendSnapshotLine(lines, state, `${indent}- note "${children.length - visited} more children"`);
     }
 }
 
-function getSnapshot(root: Element = document.body, maxDepth = 5): string {
+function getAriaSnapshot(root: Element = document.body, maxDepth = 5): string {
     const state: SnapshotState = { nodes: 0, chars: 0, truncated: false };
     const lines: string[] = [];
+    const isPageRoot = root === document.body;
 
-    walkSnapshot(root, maxDepth, 0, state, lines);
+    if (isPageRoot) {
+        appendSnapshotLine(lines, state, `- document "${normalizeValue(document.title || location.href, 120)}"`);
+    }
+
+    walkAriaSnapshot(root, maxDepth, 0, isPageRoot ? 1 : 0, state, lines);
 
     if (state.truncated) {
-        lines.push('... (snapshot truncated for efficiency)');
+        lines.push(`${isPageRoot ? '  ' : ''}- note "snapshot truncated for efficiency"`);
     }
 
     return lines.join('\n');
@@ -1204,7 +1407,7 @@ async function handleDomAction(
             await simulateClick(element);
             rememberClicked(element);
             const text = (element as HTMLElement).textContent?.trim().slice(0, 50) || element.tagName;
-            return `Clicked: "${text}" (${element.tagName.toLowerCase()})`;
+            return `Clicked: "${text}" (${element.tagName.toLowerCase()}, ${ensureElementRef(element)})`;
         }
 
         case 'dom_type': {
@@ -1246,7 +1449,7 @@ async function handleDomAction(
                 triggerEnterKey(element as HTMLElement);
                 await sleep(120);
             }
-            return `Typed "${text.slice(0, 40)}${text.length > 40 ? '...' : ''}" into ${selectorHint(element)}${pressEnter ? ' + Enter' : ''}`;
+            return `Typed "${text.slice(0, 40)}${text.length > 40 ? '...' : ''}" into ${selectorHint(element)} [${ensureElementRef(element)}]${pressEnter ? ' + Enter' : ''}`;
         }
 
         case 'dom_scroll': {
@@ -1293,6 +1496,7 @@ async function handleDomAction(
                 return {
                     index: i + 1,
                     tag: el.tagName.toLowerCase(),
+                    ref: ensureElementRef(el),
                     selector: selectorHint(el),
                     text,
                     href: normalizeValue(href, 120),
@@ -1422,8 +1626,8 @@ async function handleDomAction(
         case 'dom_snapshot': {
             const maxDepth = (args.maxDepth as number) || 5;
             const selectorArg = args.selector as string | undefined;
-            const root = selectorArg ? (document.querySelector(selectorArg) || document.body) : document.body;
-            const snapshot = getSnapshot(root as Element, maxDepth);
+            const root = selectorArg ? (findElement(selectorArg) || document.body) : document.body;
+            const snapshot = getAriaSnapshot(root as Element, maxDepth);
             const maxLen = 30000;
             const truncated = snapshot.length > maxLen
                 ? snapshot.slice(0, maxLen) + '\n... (truncated)'

@@ -36,11 +36,12 @@ sequenceDiagram
 
     User->>Sidepanel: Enter prompt
     Sidepanel->>Background: CHAT_MESSAGE
+    Background->>Background: browser tab/navigation control
     Background->>ContentScript: dom_snapshot + dom_state
-    ContentScript->>Page: Read DOM
-    ContentScript-->>Background: Snapshot + state
-    Background->>Gemini: System prompt + user message + DOM
-    Gemini-->>Background: function calls (dom_click/dom_type/...)
+    ContentScript->>Page: Read accessibility-relevant DOM
+    ContentScript-->>Background: ARIA snapshot + state
+    Background->>Gemini: System prompt + user message + ARIA snapshot
+    Gemini-->>Background: function calls (browser_* / dom_* / save_memory)
     loop Tool execution loop
         Background->>ContentScript: EXECUTE_DOM_ACTION
         ContentScript->>Page: Perform action
@@ -57,16 +58,18 @@ sequenceDiagram
 - `src/background/index.ts`
   - Main message router and orchestration loop.
   - Sends pipeline/tool updates to sidepanel.
-  - Pins execution to active tab.
+  - Starts from the active tab, then maintains a mutable target tab across switches/navigation.
 
 - `src/background/gemini.ts`
   - Agent loop with function-calling.
+  - Browser-level tools for cross-tab work and navigation.
   - Adaptive round/tool-call budgets.
   - Loop-stopping safeguards for repeated no-progress actions.
 
 - `src/content/index.ts`
   - Executes DOM tools.
   - Selector handling (`CSS`, `text:`, `XPath`) with fallback strategies.
+  - Compact ARIA snapshot generation with stable element refs (`e12`, `e13`, ...).
   - Form filling, extraction, scrolling, clicking, typing.
 
 - `src/background/context.ts`
@@ -87,8 +90,8 @@ sequenceDiagram
 
 ```mermaid
 flowchart TD
-    A[Receive user prompt] --> B[Capture page snapshot/state]
-    B --> C[Build prompt context<br/>memory + skills + DOM]
+    A[Receive user prompt] --> B[Capture page ARIA snapshot/state]
+    B --> C[Build prompt context<br/>memory + skills + ARIA tree]
     C --> D[Call Gemini]
     D --> E{Function calls returned?}
     E -- No --> Z[Finalize response]

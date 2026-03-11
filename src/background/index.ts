@@ -1,6 +1,6 @@
 // Background service worker — main orchestrator
 // Implements the 5-step agent loop:
-// 1. Read DOM → 2. Understand intent → 3. Decide actions → 4. Execute → 5. Loop
+// 1. Read page context → 2. Understand intent → 3. Decide actions → 4. Execute browser/DOM tools → 5. Loop
 
 import { memoryStore } from './memory';
 import { sessionManager, type ChatMessage } from './session';
@@ -48,6 +48,10 @@ interface DomTaskState {
     finalSnapshotCaptured: boolean;
 }
 
+interface AgentExecutionState {
+    targetTabId: number;
+}
+
 type SnapshotStrategy = 'on-change' | 'final-only';
 
 interface DomExecutionPolicy {
@@ -66,6 +70,207 @@ function getDomPolicyForSkill(skill?: Skill): DomExecutionPolicy {
         snapshotStrategy: 'on-change',
         refreshMaxChars: 2500,
     };
+}
+
+function sleep(ms: number): Promise<void> {
+    return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+function truncateText(value: string | undefined, maxLen = 80): string {
+    const text = (value || '').replace(/\s+/g, ' ').trim();
+    if (!text) return '';
+    return text.length <= maxLen ? text : `${text.slice(0, maxLen)}...`;
+}
+
+function normalizeNavigationUrl(input: string): string {
+    const trimmed = (input || '').trim();
+    if (!trimmed) throw new Error('URL is required');
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) return trimmed;
+    if (trimmed.startsWith('//')) return `https:${trimmed}`;
+    return `https://${trimmed}`;
+}
+
+function formatTabUrl(url?: string, maxLen = 100): string {
+    if (!url) return 'about:blank';
+    try {
+        const parsed = new URL(url);
+        return truncateText(`${parsed.origin}${parsed.pathname}`, maxLen);
+    } catch {
+        return truncateText(url, maxLen);
+    }
+}
+
+function scoreTabMatch(tab: chrome.tabs.Tab, query: string): number {
+    const q = query.trim().toLowerCase();
+    if (!q) return 0;
+
+    const title = (tab.title || '').toLowerCase();
+    const url = (tab.url || '').toLowerCase();
+    let score = 0;
+
+    if (title === q || url === q) score += 120;
+    if (title.startsWith(q) || url.startsWith(q)) score += 80;
+    if (title.includes(q)) score += 50;
+    if (url.includes(q)) score += 40;
+    if (tab.active) score += 5;
+    if (tab.pinned) score += 2;
+    return score;
+}
+
+function buildTabsSummary(tabs: chrome.tabs.Tab[], targetTabId: number, limit = 12): string {
+    const filtered = tabs.filter(tab => typeof tab.id === 'number');
+    const sorted = filtered.sort((a, b) => {
+        const aScore = (a.id === targetTabId ? 1000 : 0) + (a.active ? 100 : 0) + (a.pinned ? 10 : 0) - (a.index || 0);
+        const bScore = (b.id === targetTabId ? 1000 : 0) + (b.active ? 100 : 0) + (b.pinned ? 10 : 0) - (b.index || 0);
+        return bScore - aScore;
+    });
+    const selected = sorted.slice(0, limit);
+    const lines = selected.map((tab) => {
+        const markers: string[] = [];
+        if (tab.id === targetTabId) markers.push('target');
+        if (tab.active) markers.push('active');
+        if (tab.pinned) markers.push('pinned');
+        const markerText = markers.length > 0 ? ` [${markers.join(', ')}]` : '';
+        return `- tab ${tab.id}${markerText}: "${truncateText(tab.title || '(untitled)', 70)}" - ${formatTabUrl(tab.url)}`;
+    });
+
+    if (sorted.length > selected.length) {
+        lines.push(`- ... ${sorted.length - selected.length} more tabs`);
+    }
+
+    return lines.join('\n');
+}
+
+async function openSidePanelForTab(tabId: number): Promise<void> {
+    try {
+        await chrome.sidePanel.open({ tabId });
+    } catch {
+        // Ignore sidepanel sync failures
+    }
+}
+
+async function focusTab(tabId: number): Promise<chrome.tabs.Tab> {
+    const updated = await chrome.tabs.update(tabId, { active: true });
+    if (typeof updated.windowId === 'number') {
+        try {
+            await chrome.windows.update(updated.windowId, { focused: true });
+        } catch {
+            // Ignore focus failures and continue with the tab switch.
+        }
+    }
+    await openSidePanelForTab(tabId);
+    return updated;
+}
+
+async function waitForTabComplete(tabId: number, timeoutMs = 15000): Promise<chrome.tabs.Tab> {
+    const current = await chrome.tabs.get(tabId);
+    if (current.status === 'complete') {
+        await sleep(250);
+        return current;
+    }
+
+    return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+            cleanup();
+            reject(new Error(`Timed out waiting for tab ${tabId} to finish loading`));
+        }, timeoutMs);
+
+        const cleanup = () => {
+            clearTimeout(timer);
+            chrome.tabs.onUpdated.removeListener(onUpdated);
+            chrome.tabs.onRemoved.removeListener(onRemoved);
+        };
+
+        const onUpdated = (updatedTabId: number, changeInfo: chrome.tabs.TabChangeInfo, tab: chrome.tabs.Tab) => {
+            if (updatedTabId !== tabId) return;
+            if (changeInfo.status === 'complete' || tab.status === 'complete') {
+                cleanup();
+                resolve(tab);
+            }
+        };
+
+        const onRemoved = (removedTabId: number) => {
+            if (removedTabId !== tabId) return;
+            cleanup();
+            reject(new Error(`Tab ${tabId} was closed before navigation completed`));
+        };
+
+        chrome.tabs.onUpdated.addListener(onUpdated);
+        chrome.tabs.onRemoved.addListener(onRemoved);
+    });
+}
+
+async function getWorkingTab(execution: AgentExecutionState): Promise<chrome.tabs.Tab> {
+    try {
+        return await chrome.tabs.get(execution.targetTabId);
+    } catch {
+        const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+        if (!activeTab?.id) {
+            throw new Error('No working tab available');
+        }
+        execution.targetTabId = activeTab.id;
+        return activeTab;
+    }
+}
+
+async function resolveTabByArgs(
+    args: Record<string, any>,
+    execution: AgentExecutionState,
+): Promise<chrome.tabs.Tab> {
+    const explicitTabId = Number(args.tabId);
+    if (Number.isFinite(explicitTabId) && explicitTabId > 0) {
+        return chrome.tabs.get(explicitTabId);
+    }
+
+    const match = typeof args.match === 'string' ? args.match.trim() : '';
+    if (!match) {
+        return getWorkingTab(execution);
+    }
+
+    const tabs = await chrome.tabs.query({});
+    let best: chrome.tabs.Tab | null = null;
+    let bestScore = 0;
+    for (const tab of tabs) {
+        const score = scoreTabMatch(tab, match);
+        if (score > bestScore) {
+            best = tab;
+            bestScore = score;
+        }
+    }
+
+    if (!best?.id || bestScore === 0) {
+        throw new Error(`No tab matched "${match}"`);
+    }
+
+    return best;
+}
+
+function formatPageRefresh(
+    page: PageContext | undefined,
+    maxSnapshotLen: number,
+    includeTabsSummary = false,
+): string {
+    if (!page) return 'Page context unavailable';
+
+    const lines = [
+        `[Target tab: ${page.tabId ?? '?'}] ${page.title}`,
+        `[URL] ${page.url}`,
+    ];
+
+    if (includeTabsSummary && page.tabsSummary) {
+        lines.push('[Open tabs]');
+        lines.push(page.tabsSummary);
+    }
+
+    if (page.snapshot) {
+        const trimmed = page.snapshot.length > maxSnapshotLen
+            ? `${page.snapshot.slice(0, maxSnapshotLen)}\n... (truncated refresh)`
+            : page.snapshot;
+        lines.push('[ARIA snapshot refresh]');
+        lines.push(trimmed);
+    }
+
+    return lines.join('\n');
 }
 
 // ─── DOM Action Execution ────────────────────────────────────
@@ -118,7 +323,7 @@ async function readDomSnapshot(tabId: number, maxDepth = 6): Promise<string | un
         const snapshot = await sendDomAction(tabId, 'dom_snapshot', { maxDepth });
         return snapshot || undefined;
     } catch (err) {
-        console.warn('[DoNothing] Failed to read DOM snapshot:', err);
+        console.warn('[DoNothing] Failed to read ARIA snapshot:', err);
         return undefined;
     }
 }
@@ -165,7 +370,7 @@ async function executeDomAction(
 
     if (policy.snapshotStrategy === 'final-only') {
         domCacheByTab.set(tabId, cacheEntry);
-        return `${result}\n[DOM changed: yes, hash ${beforeState?.hash?.slice(0, 8) || 'none'} -> ${afterState.hash.slice(0, 8)}]\n[DOM snapshot deferred: final evaluation mode]`;
+        return `${result}\n[DOM changed: yes, hash ${beforeState?.hash?.slice(0, 8) || 'none'} -> ${afterState.hash.slice(0, 8)}]\n[ARIA snapshot deferred: final evaluation mode]`;
     }
 
     const snapshot = await readDomSnapshot(tabId, 6);
@@ -185,7 +390,7 @@ async function executeDomAction(
 
     return `${result}
 [DOM changed: yes, hash ${beforeState?.hash?.slice(0, 8) || 'none'} -> ${afterState.hash.slice(0, 8)}]
-[DOM snapshot refresh]
+[ARIA snapshot refresh]
 ${trimmed}`;
 }
 
@@ -208,11 +413,11 @@ async function injectContentScript(tabId: number): Promise<void> {
     }
 }
 
-// ─── Step 1: Read the fully rendered DOM ─────────────────────
+// ─── Page Context ────────────────────────────────────────────
 
-async function readPage(tabId: number): Promise<PageContext | undefined> {
+async function readPage(tabId: number, options?: { includeTabsSummary?: boolean }): Promise<PageContext | undefined> {
     const tab = await chrome.tabs.get(tabId);
-    if (!tab?.url || !tab?.title) return undefined;
+    if (!tab?.url) return undefined;
 
     let snapshot: string | undefined;
 
@@ -221,13 +426,183 @@ async function readPage(tabId: number): Promise<PageContext | undefined> {
         const state = await readDomState(tabId);
         domCacheByTab.set(tabId, { snapshot, state });
         if (snapshot) {
-            console.log(`[DoNothing] DOM snapshot: ${snapshot!.length} chars`);
+            console.log(`[DoNothing] ARIA snapshot: ${snapshot!.length} chars`);
         }
     } catch (err) {
         console.warn('[DoNothing] Snapshot failed:', err);
     }
 
-    return { url: tab.url, title: tab.title, snapshot };
+    const pageContext: PageContext = {
+        url: tab.url,
+        title: tab.title || '(untitled)',
+        snapshot,
+        tabId,
+    };
+
+    if (options?.includeTabsSummary && typeof tab.windowId === 'number') {
+        const tabs = await chrome.tabs.query({ windowId: tab.windowId });
+        pageContext.tabsSummary = buildTabsSummary(tabs, tabId);
+    }
+
+    return pageContext;
+}
+
+async function executeBrowserAction(
+    execution: AgentExecutionState,
+    action: string,
+    args: Record<string, any>,
+    policy: DomExecutionPolicy,
+    taskState: DomTaskState,
+): Promise<string> {
+    switch (action) {
+        case 'browser_list_tabs': {
+            const currentWindowOnly = args.currentWindowOnly !== false;
+            const limit = Math.max(1, Math.min(Number(args.limit) || 12, 20));
+            const workingTab = await getWorkingTab(execution);
+            const tabs = currentWindowOnly && typeof workingTab.windowId === 'number'
+                ? await chrome.tabs.query({ windowId: workingTab.windowId })
+                : await chrome.tabs.query({});
+            return `Open tabs (${tabs.length} total):\n${buildTabsSummary(tabs, execution.targetTabId, limit)}`;
+        }
+
+        case 'browser_switch_tab': {
+            const targetTab = await resolveTabByArgs(args, execution);
+            if (!targetTab.id) throw new Error('Resolved tab has no id');
+
+            execution.targetTabId = targetTab.id;
+            const focusedTab = await focusTab(targetTab.id);
+            if (focusedTab.status === 'loading') {
+                await waitForTabComplete(targetTab.id);
+            } else {
+                await sleep(200);
+            }
+
+            taskState.pendingDomChange = true;
+            const page = await readPage(targetTab.id, { includeTabsSummary: true });
+            return `Switched to tab ${targetTab.id}: "${truncateText(targetTab.title || '(untitled)', 70)}"\n${formatPageRefresh(page, policy.refreshMaxChars, true)}`;
+        }
+
+        case 'browser_open_tab': {
+            const url = normalizeNavigationUrl(String(args.url || ''));
+            const active = args.active !== false;
+            const created = await chrome.tabs.create({ url, active });
+            if (!created.id) throw new Error('Failed to open new tab');
+
+            if (active) {
+                execution.targetTabId = created.id;
+                await openSidePanelForTab(created.id);
+                await sleep(150);
+                await waitForTabComplete(created.id);
+                taskState.pendingDomChange = true;
+                const page = await readPage(created.id, { includeTabsSummary: true });
+                return `Opened and targeted new tab ${created.id}: ${url}\n${formatPageRefresh(page, policy.refreshMaxChars, true)}`;
+            }
+
+            const workingTab = await getWorkingTab(execution);
+            const tabs = await chrome.tabs.query({ windowId: workingTab.windowId });
+            return `Opened background tab ${created.id}: ${url}\n[Open tabs]\n${buildTabsSummary(tabs, execution.targetTabId)}`;
+        }
+
+        case 'browser_close_tab': {
+            const targetTab = await resolveTabByArgs(args, execution);
+            if (!targetTab.id) throw new Error('Resolved tab has no id');
+
+            const wasTarget = targetTab.id === execution.targetTabId;
+            const closedTabLabel = `tab ${targetTab.id}: "${truncateText(targetTab.title || '(untitled)', 70)}"`;
+            await chrome.tabs.remove(targetTab.id);
+            domCacheByTab.delete(targetTab.id);
+
+            if (!wasTarget) {
+                const workingTab = await getWorkingTab(execution);
+                const tabs = await chrome.tabs.query({ windowId: workingTab.windowId });
+                return `Closed ${closedTabLabel}\n[Open tabs]\n${buildTabsSummary(tabs, execution.targetTabId)}`;
+            }
+
+            await sleep(200);
+            const sameWindowTabs = typeof targetTab.windowId === 'number'
+                ? await chrome.tabs.query({ windowId: targetTab.windowId })
+                : [];
+            const fallbackTab = sameWindowTabs.find(tab => tab.active && typeof tab.id === 'number')
+                || sameWindowTabs.find(tab => typeof tab.id === 'number')
+                || (await chrome.tabs.query({ active: true, currentWindow: true }))[0]
+                || (await chrome.tabs.query({}))[0];
+
+            if (!fallbackTab?.id) {
+                return `Closed ${closedTabLabel}\nNo tabs remain available.`;
+            }
+
+            execution.targetTabId = fallbackTab.id;
+            await focusTab(fallbackTab.id);
+            taskState.pendingDomChange = true;
+            const page = await readPage(fallbackTab.id, { includeTabsSummary: true });
+            return `Closed ${closedTabLabel}\n${formatPageRefresh(page, policy.refreshMaxChars, true)}`;
+        }
+
+        case 'browser_navigate': {
+            const workingTab = await getWorkingTab(execution);
+            const url = normalizeNavigationUrl(String(args.url || ''));
+            await focusTab(workingTab.id!);
+            await chrome.tabs.update(workingTab.id!, { url });
+            await sleep(150);
+            await waitForTabComplete(workingTab.id!);
+            taskState.pendingDomChange = true;
+            const page = await readPage(workingTab.id!, { includeTabsSummary: true });
+            return `Navigated tab ${workingTab.id} to ${url}\n${formatPageRefresh(page, policy.refreshMaxChars, true)}`;
+        }
+
+        case 'browser_go_back': {
+            const workingTab = await getWorkingTab(execution);
+            await focusTab(workingTab.id!);
+            await chrome.tabs.goBack(workingTab.id!);
+            await sleep(150);
+            await waitForTabComplete(workingTab.id!);
+            taskState.pendingDomChange = true;
+            const page = await readPage(workingTab.id!, { includeTabsSummary: true });
+            return `Went back in tab ${workingTab.id}\n${formatPageRefresh(page, policy.refreshMaxChars, true)}`;
+        }
+
+        case 'browser_go_forward': {
+            const workingTab = await getWorkingTab(execution);
+            await focusTab(workingTab.id!);
+            await chrome.tabs.goForward(workingTab.id!);
+            await sleep(150);
+            await waitForTabComplete(workingTab.id!);
+            taskState.pendingDomChange = true;
+            const page = await readPage(workingTab.id!, { includeTabsSummary: true });
+            return `Went forward in tab ${workingTab.id}\n${formatPageRefresh(page, policy.refreshMaxChars, true)}`;
+        }
+
+        case 'browser_reload': {
+            const workingTab = await getWorkingTab(execution);
+            await focusTab(workingTab.id!);
+            await chrome.tabs.reload(workingTab.id!);
+            await sleep(150);
+            await waitForTabComplete(workingTab.id!);
+            taskState.pendingDomChange = true;
+            const page = await readPage(workingTab.id!, { includeTabsSummary: true });
+            return `Reloaded tab ${workingTab.id}\n${formatPageRefresh(page, policy.refreshMaxChars, true)}`;
+        }
+
+        default:
+            throw new Error(`Unknown browser action: ${action}`);
+    }
+}
+
+async function executeAgentAction(
+    execution: AgentExecutionState,
+    action: string,
+    args: Record<string, any>,
+    policy: DomExecutionPolicy,
+    taskState: DomTaskState,
+): Promise<string> {
+    if (action.startsWith('browser_')) {
+        return executeBrowserAction(execution, action, args, policy, taskState);
+    }
+
+    const workingTab = await getWorkingTab(execution);
+    if (!workingTab.id) throw new Error('No working tab available');
+    execution.targetTabId = workingTab.id;
+    return executeDomAction(workingTab.id, action, args, policy, taskState);
 }
 
 // ─── Message Passing ─────────────────────────────────────────
@@ -258,16 +633,18 @@ async function handleMessage(message: any): Promise<unknown> {
             currentTaskAborted = false;
             const session = sessionManager.getActive();
 
-            // Pin task to the currently active tab right now
+            // Start from the currently active tab; the agent may switch targets later.
             const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
             if (!activeTab?.id) {
                 return { success: false, error: 'No active tab found to start task.' };
             }
-            const targetTabId = activeTab.id;
+            const execution: AgentExecutionState = {
+                targetTabId: activeTab.id,
+            };
 
-            // STEP 1: Read DOM
-            notifySidePanel({ type: 'PIPELINE_STEP', step: 'page', status: 'start', detail: 'Reading page DOM...' });
-            const page = await readPage(targetTabId);
+            // STEP 1: Read page accessibility tree
+            notifySidePanel({ type: 'PIPELINE_STEP', step: 'page', status: 'start', detail: 'Reading page ARIA snapshot...' });
+            const page = await readPage(execution.targetTabId, { includeTabsSummary: true });
             if (page) {
                 session.pageUrl = page.url;
                 session.pageTitle = page.title;
@@ -276,7 +653,7 @@ async function handleMessage(message: any): Promise<unknown> {
                 type: 'PIPELINE_STEP',
                 step: 'page',
                 status: 'done',
-                detail: page?.snapshot ? `DOM captured (${page.snapshot.length} chars)` : 'Page info only',
+                detail: page?.snapshot ? `ARIA snapshot captured (${page.snapshot.length} chars)` : 'Page info only',
             });
 
             // Add user message to session
@@ -310,7 +687,7 @@ async function handleMessage(message: any): Promise<unknown> {
             });
 
             try {
-                // STEP 2: Build context (system prompt + user message with DOM)
+                // STEP 2: Build context (system prompt + user message with ARIA snapshot)
                 notifySidePanel({ type: 'PIPELINE_STEP', step: 'context', status: 'start', detail: 'Building context...' });
 
                 const explicitSkill = message.skillId ? getSkillById(message.skillId) : undefined;
@@ -353,7 +730,7 @@ async function handleMessage(message: any): Promise<unknown> {
                     type: 'PIPELINE_STEP',
                     step: 'context',
                     status: 'done',
-                    detail: `${history.length} prior messages${page?.snapshot ? ' + DOM' : ''}${activeSkill ? ` + skill:${activeSkill.id}` : ''}`,
+                    detail: `${history.length} prior messages${page?.snapshot ? ' + ARIA' : ''}${activeSkill ? ` + skill:${activeSkill.id}` : ''}`,
                 });
 
                 const domPolicy = getDomPolicyForSkill(activeSkill);
@@ -368,7 +745,7 @@ async function handleMessage(message: any): Promise<unknown> {
                     userContent,
                     message.content,
                     history,
-                    (action, args) => executeDomAction(targetTabId, action, args, domPolicy, domTaskState),
+                    (action, args) => executeAgentAction(execution, action, args, domPolicy, domTaskState),
                     {
                         onText: (text) => {
                             notifySidePanel({
@@ -405,17 +782,23 @@ async function handleMessage(message: any): Promise<unknown> {
                 );
 
                 if (domPolicy.snapshotStrategy === 'final-only' && domTaskState.pendingDomChange && !domTaskState.finalSnapshotCaptured) {
-                    notifySidePanel({ type: 'PIPELINE_STEP', step: 'page', status: 'start', detail: 'Final DOM evaluation...' });
-                    const finalSnapshot = await readDomSnapshot(targetTabId, 6);
-                    const finalState = await readDomState(targetTabId);
-                    domCacheByTab.set(targetTabId, { snapshot: finalSnapshot, state: finalState });
+                    notifySidePanel({ type: 'PIPELINE_STEP', step: 'page', status: 'start', detail: 'Final ARIA snapshot evaluation...' });
+                    const finalSnapshot = await readDomSnapshot(execution.targetTabId, 6);
+                    const finalState = await readDomState(execution.targetTabId);
+                    domCacheByTab.set(execution.targetTabId, { snapshot: finalSnapshot, state: finalState });
                     domTaskState.finalSnapshotCaptured = true;
                     notifySidePanel({
                         type: 'PIPELINE_STEP',
                         step: 'page',
                         status: 'done',
-                        detail: finalSnapshot ? `Final DOM captured (${finalSnapshot.length} chars)` : 'Final DOM evaluation complete',
+                        detail: finalSnapshot ? `Final ARIA snapshot captured (${finalSnapshot.length} chars)` : 'Final ARIA snapshot evaluation complete',
                     });
+                }
+
+                const finalPage = await readPage(execution.targetTabId).catch(() => undefined);
+                if (finalPage) {
+                    session.pageUrl = finalPage.url;
+                    session.pageTitle = finalPage.title;
                 }
 
                 // Save final response
