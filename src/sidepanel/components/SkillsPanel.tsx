@@ -36,6 +36,10 @@ const ICON_MAP: Record<string, React.ReactNode> = {
     'Briefcase': <Briefcase size={20} />,
     'Mail': <Mail size={20} />,
     'ShoppingCart': <ShoppingCart size={20} />,
+    'Bot': <Bot size={20} />,
+    'Globe': <Globe size={20} />,
+    'ClipboardList': <ClipboardList size={20} />,
+    'BarChart': <BarChart size={20} />,
 };
 
 export function SkillsPanel({ currentUrl, onSelectSkill }: SkillsPanelProps) {

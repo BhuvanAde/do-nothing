@@ -39,28 +39,110 @@ export async function saveSettings(settings: Partial<GeminiSettings>): Promise<G
     return updated;
 }
 
-// DOM action function declarations
+// Browser + DOM action function declarations
 const DOM_FUNCTIONS: FunctionDeclaration[] = [
     {
-        name: 'dom_click',
-        description: 'Click an element on the page. Use CSS selector, XPath, or prefix with "text:" for text-based matching.',
+        name: 'browser_list_tabs',
+        description: 'List open tabs so you can work across tabs before switching or comparing pages.',
         parameters: {
             type: SchemaType.OBJECT,
             properties: {
-                selector: { type: SchemaType.STRING, description: 'CSS selector, XPath, or "text:Button Text"' },
+                currentWindowOnly: { type: SchemaType.BOOLEAN, description: 'List only tabs in the current window (default true)' },
+                limit: { type: SchemaType.NUMBER, description: 'Max tabs to return (default 12)' },
+            },
+        },
+    },
+    {
+        name: 'browser_switch_tab',
+        description: 'Switch the working context to another tab by exact tabId or fuzzy title/URL match.',
+        parameters: {
+            type: SchemaType.OBJECT,
+            properties: {
+                tabId: { type: SchemaType.NUMBER, description: 'Exact tab id from browser_list_tabs' },
+                match: { type: SchemaType.STRING, description: 'Fuzzy title or URL match when tabId is unknown' },
+            },
+        },
+    },
+    {
+        name: 'browser_open_tab',
+        description: 'Open a URL in a new tab and optionally make it active.',
+        parameters: {
+            type: SchemaType.OBJECT,
+            properties: {
+                url: { type: SchemaType.STRING, description: 'Absolute URL to open' },
+                active: { type: SchemaType.BOOLEAN, description: 'Whether to activate and target the new tab (default true)' },
+            },
+            required: ['url'],
+        },
+    },
+    {
+        name: 'browser_close_tab',
+        description: 'Close a tab by exact tabId or fuzzy title/URL match.',
+        parameters: {
+            type: SchemaType.OBJECT,
+            properties: {
+                tabId: { type: SchemaType.NUMBER, description: 'Exact tab id to close' },
+                match: { type: SchemaType.STRING, description: 'Fuzzy title or URL match when tabId is unknown' },
+            },
+        },
+    },
+    {
+        name: 'browser_navigate',
+        description: 'Navigate the current target tab to a URL.',
+        parameters: {
+            type: SchemaType.OBJECT,
+            properties: {
+                url: { type: SchemaType.STRING, description: 'Absolute URL to navigate to' },
+            },
+            required: ['url'],
+        },
+    },
+    {
+        name: 'browser_go_back',
+        description: 'Go back in the current target tab history.',
+        parameters: {
+            type: SchemaType.OBJECT,
+            properties: {},
+        },
+    },
+    {
+        name: 'browser_go_forward',
+        description: 'Go forward in the current target tab history.',
+        parameters: {
+            type: SchemaType.OBJECT,
+            properties: {},
+        },
+    },
+    {
+        name: 'browser_reload',
+        description: 'Reload the current target tab and refresh its ARIA snapshot.',
+        parameters: {
+            type: SchemaType.OBJECT,
+            properties: {},
+        },
+    },
+    {
+        name: 'dom_click',
+        description: 'Click an element on the page. Prefer ARIA snapshot refs like "e12"; selectors are fallback.',
+        parameters: {
+            type: SchemaType.OBJECT,
+            properties: {
+                selector: { type: SchemaType.STRING, description: 'ARIA snapshot ref like "e12", CSS selector, XPath, or "text:Button Text"' },
             },
             required: ['selector'],
         },
     },
     {
         name: 'dom_type',
-        description: 'Type text into an input, textarea, or contenteditable element.',
+        description: 'Type text into an input, textarea, or contenteditable element. Prefer ARIA refs; optional pressEnter submits searches/composers.',
         parameters: {
             type: SchemaType.OBJECT,
             properties: {
-                selector: { type: SchemaType.STRING, description: 'CSS selector of the input' },
+                selector: { type: SchemaType.STRING, description: 'ARIA snapshot ref or selector for the input' },
                 text: { type: SchemaType.STRING, description: 'Text to type' },
                 clearFirst: { type: SchemaType.BOOLEAN, description: 'Clear existing text first' },
+                pressEnter: { type: SchemaType.BOOLEAN, description: 'Press Enter after typing (useful for search submit)' },
+                submit: { type: SchemaType.BOOLEAN, description: 'Alias for pressEnter' },
             },
             required: ['selector', 'text'],
         },
@@ -79,11 +161,11 @@ const DOM_FUNCTIONS: FunctionDeclaration[] = [
     },
     {
         name: 'dom_extract',
-        description: 'Extract text from elements matching a selector.',
+        description: 'Extract text from an ARIA ref or elements matching a selector.',
         parameters: {
             type: SchemaType.OBJECT,
             properties: {
-                selector: { type: SchemaType.STRING, description: 'CSS selector' },
+                selector: { type: SchemaType.STRING, description: 'ARIA snapshot ref or selector' },
                 limit: { type: SchemaType.NUMBER, description: 'Max elements (default 20)' },
             },
             required: ['selector'],
@@ -95,7 +177,7 @@ const DOM_FUNCTIONS: FunctionDeclaration[] = [
         parameters: {
             type: SchemaType.OBJECT,
             properties: {
-                containerSelector: { type: SchemaType.STRING, description: 'CSS selector for item container' },
+                containerSelector: { type: SchemaType.STRING, description: 'ARIA snapshot ref or selector for item container' },
                 fields: {
                     type: SchemaType.ARRAY,
                     items: {
@@ -115,11 +197,11 @@ const DOM_FUNCTIONS: FunctionDeclaration[] = [
     },
     {
         name: 'dom_wait',
-        description: 'Wait for an element to appear.',
+        description: 'Wait for an element to appear. Accepts an ARIA ref or selector.',
         parameters: {
             type: SchemaType.OBJECT,
             properties: {
-                selector: { type: SchemaType.STRING, description: 'CSS selector' },
+                selector: { type: SchemaType.STRING, description: 'ARIA snapshot ref or selector' },
                 timeout: { type: SchemaType.NUMBER, description: 'Max wait ms (default 5000)' },
             },
             required: ['selector'],
@@ -141,7 +223,7 @@ const DOM_FUNCTIONS: FunctionDeclaration[] = [
                         type: SchemaType.OBJECT,
                         properties: {
                             label: { type: SchemaType.STRING, description: 'Label/question text to match' },
-                            selector: { type: SchemaType.STRING, description: 'Exact selector override' },
+                            selector: { type: SchemaType.STRING, description: 'Exact ARIA ref or selector override' },
                             value: { type: SchemaType.STRING, description: 'Answer value' },
                         },
                     },
@@ -158,7 +240,7 @@ const DOM_FUNCTIONS: FunctionDeclaration[] = [
         parameters: {
             type: SchemaType.OBJECT,
             properties: {
-                selector: { type: SchemaType.STRING, description: 'CSS selector' },
+                selector: { type: SchemaType.STRING, description: 'ARIA snapshot ref or selector' },
                 color: { type: SchemaType.STRING, description: 'Highlight color' },
             },
             required: ['selector'],
@@ -166,11 +248,11 @@ const DOM_FUNCTIONS: FunctionDeclaration[] = [
     },
     {
         name: 'dom_snapshot',
-        description: 'Get a fresh DOM snapshot of the current page. Use sparingly (expensive); prefer this after major page changes.',
+        description: 'Get a fresh ARIA snapshot of the current page. Use sparingly (expensive); prefer this after major page changes.',
         parameters: {
             type: SchemaType.OBJECT,
             properties: {
-                maxDepth: { type: SchemaType.NUMBER, description: 'DOM tree depth (default 6)' },
+                maxDepth: { type: SchemaType.NUMBER, description: 'ARIA tree depth (default 6)' },
             },
         },
     },
@@ -187,7 +269,7 @@ const DOM_FUNCTIONS: FunctionDeclaration[] = [
     },
 ];
 
-export type DOMActionCallback = (action: string, args: Record<string, any>) => Promise<string>;
+export type AgentActionCallback = (action: string, args: Record<string, any>) => Promise<string>;
 
 export interface AgentCallbacks {
     onText: (fullText: string) => void;
@@ -397,7 +479,7 @@ export async function runAgent(
     userMessage: string,
     rawUserQuery: string,
     history: Array<{ role: string; content: string }>,
-    executeDomAction: DOMActionCallback,
+    executeAction: AgentActionCallback,
     callbacks: AgentCallbacks,
 ): Promise<string> {
     const settings = await getSettings();
@@ -550,7 +632,7 @@ export async function runAgent(
             const fc = parsed.functionCalls[i].functionCall;
             const name = fc.name;
             const args = (fc.args || {}) as Record<string, any>;
-            const label = name.replace('dom_', '').replace(/_/g, ' ');
+            const label = name.replace(/^(dom_|browser_)/, '').replace(/_/g, ' ');
 
             callbacks.onToolCall(name, args);
             callbacks.onStep('action', 'start', `${label} (${i + 1}/${parsed.functionCalls.length})`);
@@ -564,7 +646,7 @@ export async function runAgent(
                     await memoryStore.setLongTerm(current ? `${current}\n- ${fact}` : `- ${fact}`);
                     actionResult = `Saved to memory: "${fact}"`;
                 } else {
-                    actionResult = await executeDomAction(name, args);
+                    actionResult = await executeAction(name, args);
                     if (settings.actionDelay > 0) {
                         await new Promise(r => setTimeout(r, settings.actionDelay));
                     }

@@ -9,6 +9,8 @@ Most browser assistants stop at suggestions. Do Nothing executes actions directl
 ## What It Can Do
 
 - Run browser automation from natural language prompts.
+- Open, switch, close, and navigate across tabs inside the same agent loop.
+- Feed Gemini a compact ARIA snapshot with stable element refs for lower-token DOM context.
 - Auto-select domain-specific skills (for LinkedIn, jobs, extraction, summaries, etc.).
 - Stream progress via pipeline steps and tool call states.
 - Keep session history and long-term memory in local extension storage.
@@ -21,7 +23,8 @@ flowchart LR
     U[User Prompt in Sidepanel] --> BG[Background Service Worker]
     BG --> CTX[Context Builder<br/>+ Memory + Skills]
     CTX --> LLM[Gemini Model]
-    LLM -->|Function Calls| DOM[Content Script DOM Engine]
+    LLM -->|Function Calls| BROWSER[Background Browser Controls]
+    BROWSER --> DOM[Content Script DOM Engine]
     DOM -->|Action Results| LLM
     LLM -->|Final Text| BG
     BG --> UI[Sidepanel Updates<br/>chat, pipeline, tools]
@@ -34,14 +37,23 @@ Read deeper architecture docs in [ARCHITECTURE.md](./ARCHITECTURE.md).
 The registry lives in `src/background/skills.ts` and includes skills such as:
 
 - LinkedIn Connect / Message / Follow / Comment
-- X/Twitter Follow
+- X/Twitter Follow + X Growth Automation + X Relatable Commenter
 - Job Applier
+- Price Arbitrage + Shopping Assistant
+- Meeting Scheduler
+- Research Agent
+- Bulk Email Personalizer
+- Travel Planner
+- Government Form Filler
+- Inbox Cleanup Agent
+- Multi-Site Data Scraper
+- Dinner Ordering
+- Startup Morning Routine
 - Page Summarizer
 - Data Extractor
 - Form Filler
 - Auto Scroller
 - Email Drafter
-- Shopping Assistant
 
 Skills are matched by URL + intent score and can be explicitly selected from the Skills tab.
 
@@ -100,7 +112,7 @@ npm run build
 ## Use It Better (Practical Tips)
 
 - Start with a dry run prompt: `Show me what you'd do first, then execute`.
-- Prefer exact selectors/targets in prompts when possible.
+- Prefer exact targets in prompts when possible; the agent now prefers ARIA refs from the snapshot when available.
 - For bulk actions, define limits: `first 10`, `top 5`, `only visible`.
 - For form tasks, provide profile data once in memory, then reuse.
 - Tune `Action Delay` in Settings to reduce rate-limit or anti-bot triggers.
@@ -127,14 +139,14 @@ npm run clean   # remove dist
 
 - Memory and session data are stored in `chrome.storage.local`.
 - API key is stored locally via extension settings.
-- The extension executes DOM actions only on pages where content scripts run.
+- The extension executes browser-level tab/navigation actions from the background and DOM actions only on pages where content scripts run.
 
 ## Troubleshooting
 
 - **No response / errors**: verify API key and selected model in Settings.
 - **Action fails repeatedly**: ask for smaller scoped actions and clearer targets.
 - **Voice typing not starting**: check browser microphone permissions for extensions.
-- **Content script issues**: reload extension and the active tab.
+- **Content script issues**: reload the extension and the relevant target tab.
 
 ## Contributing
 
